@@ -1,152 +1,40 @@
-const mongoose = require('mongoose');
 const CodeChunk = require('../../models/CodeChunk');
-const { SEARCH_INDEX_NAME, DEFAULT_TOP_K, CANDIDATE_FACTOR } = require('./retrievalConfig');
+const { DEFAULT_TOP_K } = require('./retrievalConfig');
 
-// ── Atlas Search (BM25) ───────────────────────────────────────────────────────
-
-async function atlasKeywordSearch(query, repositoryId, topK, candidates) {
-  const repoOid = new mongoose.Types.ObjectId(repositoryId);
-
-  const pipeline = [
-    {
-      $search: {
-        index: SEARCH_INDEX_NAME,
-        compound: {
-          must: [
-            {
-              text: {
-                query,
-                path: ['content', 'symbolName', 'filePath'],
-                fuzzy: { maxEdits: 1, prefixLength: 3 },
-              },
-            },
-          ],
-          filter: [
-            {
-              equals: { path: 'repositoryId', value: repoOid },
-            },
-          ],
-        },
-      },
-    },
-    { $limit: candidates },
-    {
-      $project: {
-        _id: 1, filePath: 1, startLine: 1, endLine: 1,
-        symbolName: 1, chunkType: 1, content: 1,
-        score: { $meta: 'searchScore' },
-      },
-    },
-  ];
-
-  const docs = await CodeChunk.aggregate(pipeline);
-  return docs.map((d, rank) => ({
-    chunkId: d._id.toString(), filePath: d.filePath,
-    startLine: d.startLine, endLine: d.endLine,
-    symbolName: d.symbolName, chunkType: d.chunkType,
-    content: d.content, score: d.score, rank, source: 'keyword',
-  }));
+function tokenize(text = '') {
+  const words = String(text).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').match(/[A-Za-z]+|\d+|_[A-Za-z0-9]+/g) || [];
+  return words.flatMap((w) => w.toLowerCase().split('_').filter(Boolean));
 }
 
-// ── Local MongoDB regex fallback ──────────────────────────────────────────────
-
-/**
- * Tokenise a query string into individual terms for regex matching.
- * Strips punctuation, lowercases, deduplicates.
- */
-function tokenise(query) {
-  return [...new Set(
-    query.toLowerCase().replace(/[^\w\s]/g, ' ').split(/\s+/).filter(Boolean)
-  )];
-}
-
-/**
- * Score a chunk against query tokens using a simple TF-style count.
- * Returns a number in [0, 1].
- */
-function scoreChunk(content, tokens) {
-  const lower = content.toLowerCase();
-  let hits = 0;
-  for (const t of tokens) {
-    // Count occurrences
-    let pos = 0;
-    while ((pos = lower.indexOf(t, pos)) !== -1) { hits++; pos += t.length; }
-  }
-  // Normalise by content length to avoid huge chunks dominating
-  return hits / (1 + content.length / 500);
-}
-
-async function localKeywordSearch(query, repositoryId, topK, candidates) {
-  const tokens = tokenise(query);
-  if (tokens.length === 0) return [];
-
-  // Build an $or of regex conditions across content, symbolName, filePath
-  const regexConditions = tokens.map((t) => ({
-    $or: [
-      { content:    { $regex: t, $options: 'i' } },
-      { symbolName: { $regex: t, $options: 'i' } },
-      { filePath:   { $regex: t, $options: 'i' } },
-    ],
-  }));
-
-  const docs = await CodeChunk.find({
-    repositoryId: new mongoose.Types.ObjectId(repositoryId),
-    $or: regexConditions,
-  })
-    .select('_id filePath startLine endLine symbolName chunkType content')
-    .limit(candidates * 2)
-    .lean();
-
-  // Score and sort
-  const scored = docs
-    .map((d) => ({ ...d, score: scoreChunk(d.content + ' ' + d.symbolName + ' ' + d.filePath, tokens) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, candidates);
-
-  return scored.map((d, rank) => ({
-    chunkId: d._id.toString(), filePath: d.filePath,
-    startLine: d.startLine, endLine: d.endLine,
-    symbolName: d.symbolName, chunkType: d.chunkType,
-    content: d.content, score: d.score, rank, source: 'keyword',
-  }));
-}
-
-// ── Public API ────────────────────────────────────────────────────────────────
-
-/**
- * BM25 keyword search.
- * Tries Atlas Search first; falls back to local regex search on any error
- * (covers local MongoDB, Atlas M0, and missing index scenarios).
- *
- * @param {string} query
- * @param {string} repositoryId
- * @param {object} [opts]
- * @param {number} [opts.topK]
- * @returns {Promise<RetrievalResult[]>}
- */
-async function keywordSearch(query, repositoryId, opts = {}) {
-  const topK       = opts.topK ?? DEFAULT_TOP_K;
-  const candidates = topK * CANDIDATE_FACTOR;
-
-  try {
-    return await atlasKeywordSearch(query, repositoryId, topK, candidates);
-  } catch (atlasErr) {
-    // Atlas Search not available (local MongoDB, M0, or index not created)
-    const msg = atlasErr.message || '';
-    const isAtlasUnavailable =
-      msg.includes('$search') ||
-      msg.includes('Search') ||
-      msg.includes('search index') ||
-      msg.includes('requires additional configuration') ||
-      msg.includes('not supported') ||
-      msg.includes('Unrecognized pipeline stage');
-
-    if (isAtlasUnavailable) {
-      console.warn('[bm25Service] Atlas Search unavailable, using local regex fallback');
-      return localKeywordSearch(query, repositoryId, topK, candidates);
+function bm25Rank(documents, query, { k1 = Number(process.env.BM25_K1 || 1.5), b = Number(process.env.BM25_B || 0.75), topK = DEFAULT_TOP_K } = {}) {
+  const queryTerms = [...new Set(tokenize(query))];
+  const prepared = documents.map((doc) => {
+    const fields = `${doc.content || ''} ${doc.filePath || ''} ${doc.symbolName || ''}`;
+    const tokens = tokenize(fields);
+    const tf = new Map();
+    for (const term of tokens) tf.set(term, (tf.get(term) || 0) + 1);
+    return { doc, tf, length: tokens.length };
+  });
+  const avgdl = prepared.reduce((sum, x) => sum + x.length, 0) / (prepared.length || 1);
+  const scored = prepared.map(({ doc, tf, length }) => {
+    let score = 0;
+    for (const term of queryTerms) {
+      const frequency = tf.get(term) || 0;
+      if (!frequency) continue;
+      const df = prepared.reduce((n, item) => n + (item.tf.has(term) ? 1 : 0), 0);
+      const idf = Math.log(1 + (prepared.length - df + 0.5) / (df + 0.5));
+      score += idf * (frequency * (k1 + 1)) / (frequency + k1 * (1 - b + b * length / (avgdl || 1)));
     }
-    throw atlasErr;
-  }
+    return { ...doc, score };
+  }).filter((x) => x.score > 0).sort((a, b2) => b2.score - a.score).slice(0, topK);
+  return scored.map((d, rank) => ({ chunkId: String(d._id), filePath: d.filePath, startLine: d.startLine, endLine: d.endLine, symbolName: d.symbolName, chunkType: d.chunkType, content: d.content, score: d.score, rank, source: 'keyword' }));
 }
 
-module.exports = { keywordSearch };
+async function keywordSearch(query, repositoryId, opts = {}) {
+  const topK = opts.topK ?? DEFAULT_TOP_K;
+  const limit = Math.min(Number(process.env.LOCAL_SEARCH_MAX_CHUNKS || 20000), Math.max(topK, opts.maxChunks || 20000));
+  const docs = await CodeChunk.find({ repositoryId }).select('_id filePath startLine endLine symbolName chunkType content').limit(limit).lean();
+  return bm25Rank(docs, query, { ...opts, topK });
+}
+
+module.exports = { keywordSearch, tokenize, bm25Rank };

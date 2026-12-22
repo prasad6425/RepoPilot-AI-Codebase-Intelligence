@@ -40,8 +40,8 @@ function reciprocalRankFusion(rankedLists, opts = {}) {
 
       const entry = scoreMap.get(chunkId);
       entry.fusedScore += contribution;
-      entry.sources.push(source);
-      entry.sourceScores[source] = score; // raw score from that retriever
+      if (source) entry.sources.push(source);
+      if (source) entry.sourceScores[source] = score;
     }
   }
 

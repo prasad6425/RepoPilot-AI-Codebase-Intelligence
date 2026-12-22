@@ -167,3 +167,44 @@ function FlowEdge({
 }
 
 const EDGE_TYPES = { flow: FlowEdge }
+
+export default function DependencyPage() {
+  const { id } = useParams()
+  const [graph, setGraph] = useState(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    setGraph(null)
+    setError('')
+    getRepoDependencies(id).then(({ nodes, edges }) => {
+      if (!active) return
+      const positions = computeLayout(nodes, edges)
+      setGraph({
+        nodes: nodes.map(node => ({
+          id: node.id,
+          position: positions.get(node.id),
+          data: { label: node.id },
+          style: { width: NODE_W, overflowWrap: 'anywhere' },
+        })),
+        edges: edges.map(({ id, source, target }) => ({
+          id, source, target, markerEnd: { type: MarkerType.ArrowClosed },
+        })),
+      })
+    }).catch(() => { if (active) setError('Could not load repository dependencies.') })
+    return () => { active = false }
+  }, [id])
+
+  return (
+    <main className="flex h-screen flex-col">
+      <header className="flex items-center gap-4 p-4">
+        <Link to={`/repositories/${id}`}>Back to repository</Link>
+        <h1>Dependencies</h1>
+      </header>
+      {graph?.nodes.length ? (
+        <ReactFlow nodes={graph.nodes} edges={graph.edges} fitView>
+          <Background /><Controls /><MiniMap />
+        </ReactFlow>
+      ) : <p className="p-4">{error || (graph ? 'No indexed files.' : 'Loading dependencies…')}</p>}
+    </main>
+  )
+}

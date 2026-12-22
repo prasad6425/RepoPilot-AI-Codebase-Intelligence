@@ -9,8 +9,8 @@ const { LLM_CONFIG, SYSTEM_PROMPT } = require('../llm/llmConfig');
 
 async function retrieveChunks(query, repositoryId, topK) {
   const [keywordResults, vectorOutcome] = await Promise.all([
-    keywordSearch(query, repositoryId, { topK }),
-    vectorSearch(query, repositoryId, { topK }).then(
+    keywordSearch(query, repositoryId, { topK: Number(process.env.KEYWORD_TOP_K || 20) }),
+    vectorSearch(query, repositoryId, { topK: Number(process.env.VECTOR_TOP_K || 20) }).then(
       (r)   => ({ ok: true,  results: r }),
       (err) => ({ ok: false, error: err.message })
     ),
@@ -118,7 +118,7 @@ function extractCitations(replyText, chunks) {
  * @returns {Promise<{ answer:string, citations:Array, degraded:boolean }>}
  */
 async function askQuestion(question, repositoryId, history = []) {
-  const topK = LLM_CONFIG.MAX_CONTEXT_CHUNKS;
+  const topK = Number(process.env.HYBRID_TOP_K || LLM_CONFIG.MAX_CONTEXT_CHUNKS);
 
   const { chunks, degraded } = await retrieveChunks(question, repositoryId, topK);
 
