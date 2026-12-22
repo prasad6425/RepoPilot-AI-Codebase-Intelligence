@@ -14,9 +14,9 @@
 const RETRIEVAL_CONFIG = {
   SEARCH_INDEX_NAME: process.env.ATLAS_SEARCH_INDEX  || 'code_chunks_text',
   VECTOR_INDEX_NAME: process.env.ATLAS_VECTOR_INDEX  || 'code_chunks_vector',
-  DEFAULT_TOP_K:     10,
+  DEFAULT_TOP_K:     Number(process.env.HYBRID_TOP_K || 8),
   CANDIDATE_FACTOR:  3,   // fetch topK * 3 candidates from each retriever
-  RRF_K:             60,
+  RRF_K:             Number(process.env.RRF_K || 60),
 };
 
 module.exports = RETRIEVAL_CONFIG;

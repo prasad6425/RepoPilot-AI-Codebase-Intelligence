@@ -1,4 +1,7 @@
-require('dotenv').config();
+const path = require('node:path');
+require('dotenv').config({
+  path: process.env.DOTENV_CONFIG_PATH || path.resolve(__dirname, '../.env'),
+});
 
 const app = require('./app');
 const connectDB = require('./config/db');

@@ -1,145 +1,37 @@
-const mongoose = require('mongoose');
 const CodeChunk = require('../../models/CodeChunk');
 const { embedBatch } = require('../embedding/embeddingProvider');
 const { resolveModelConfig } = require('../embedding/embeddingConfig');
-const { VECTOR_INDEX_NAME, DEFAULT_TOP_K, CANDIDATE_FACTOR } = require('./retrievalConfig');
-
-// ── Atlas Vector Search ───────────────────────────────────────────────────────
-
-async function atlasVectorSearch(queryVector, repositoryId, topK, candidates) {
-  const repoOid = new mongoose.Types.ObjectId(repositoryId);
-
-  const pipeline = [
-    {
-      $vectorSearch: {
-        index:         VECTOR_INDEX_NAME,
-        path:          'embedding',
-        queryVector,
-        numCandidates: Math.max(candidates * 4, 100),
-        limit:         candidates,
-        filter:        { repositoryId: repoOid },
-      },
-    },
-    {
-      $project: {
-        _id: 1, filePath: 1, startLine: 1, endLine: 1,
-        symbolName: 1, chunkType: 1, content: 1,
-        score: { $meta: 'vectorSearchScore' },
-      },
-    },
-  ];
-
-  const docs = await CodeChunk.aggregate(pipeline);
-  return docs.map((d, rank) => ({
-    chunkId: d._id.toString(), filePath: d.filePath,
-    startLine: d.startLine, endLine: d.endLine,
-    symbolName: d.symbolName, chunkType: d.chunkType,
-    content: d.content, score: d.score, rank, source: 'vector',
-  }));
-}
-
-// ── Local cosine-similarity fallback ─────────────────────────────────────────
+const { DEFAULT_TOP_K } = require('./retrievalConfig');
 
 function cosineSimilarity(a, b) {
-  if (!a || !b || a.length !== b.length) return 0;
-  let dot = 0, normA = 0, normB = 0;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || !a.length) return null;
+  let dot = 0, aa = 0, bb = 0;
   for (let i = 0; i < a.length; i++) {
-    dot   += a[i] * b[i];
-    normA += a[i] * a[i];
-    normB += b[i] * b[i];
+    if (!Number.isFinite(a[i]) || !Number.isFinite(b[i])) return null;
+    dot += a[i] * b[i]; aa += a[i] ** 2; bb += b[i] ** 2;
   }
-  const denom = Math.sqrt(normA) * Math.sqrt(normB);
-  return denom === 0 ? 0 : dot / denom;
+  return aa && bb ? dot / Math.sqrt(aa * bb) : null;
 }
 
-async function localVectorSearch(queryVector, repositoryId, topK, candidates) {
-  // Fetch chunks that have embeddings
-  const docs = await CodeChunk.find({
-    repositoryId: new mongoose.Types.ObjectId(repositoryId),
-    embedding:    { $exists: true, $not: { $size: 0 } },
-  })
-    .select('_id filePath startLine endLine symbolName chunkType content embedding')
-    .lean();
-
-  if (docs.length === 0) {
-    throw new Error('No embedded chunks found — run indexing with OPENAI_API_KEY set to enable vector search');
-  }
-
-  const scored = docs
-    .map((d) => ({ ...d, score: cosineSimilarity(queryVector, d.embedding) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, candidates);
-
-  return scored.map((d, rank) => ({
-    chunkId: d._id.toString(), filePath: d.filePath,
-    startLine: d.startLine, endLine: d.endLine,
-    symbolName: d.symbolName, chunkType: d.chunkType,
-    content: d.content, score: d.score, rank, source: 'vector',
-  }));
-}
-
-// ── Public API ────────────────────────────────────────────────────────────────
-
-/**
- * Semantic nearest-neighbour search.
- * Tries Atlas Vector Search first; falls back to in-process cosine similarity
- * when Atlas is unavailable (local MongoDB, M0, or missing index).
- *
- * Throws if embedding the query fails — the caller (chatService) handles
- * degraded mode in that case.
- *
- * @param {string} query
- * @param {string} repositoryId
- * @param {object} [opts]
- * @param {number} [opts.topK]
- * @returns {Promise<RetrievalResult[]>}
- */
 async function vectorSearch(query, repositoryId, opts = {}) {
-  const topK       = opts.topK ?? DEFAULT_TOP_K;
-  const candidates = topK * CANDIDATE_FACTOR;
-
-  // ── 1. Embed the query ────────────────────────────────────────────────────
-  const modelConfig = resolveModelConfig();
-  let queryVector;
-  try {
-    const vectors = await embedBatch([query], modelConfig);
-    queryVector = vectors[0];
-  } catch (err) {
-    // No API key or embedding unavailable — treat as degraded, not a hard error
-    const msg = err.message || '';
-    const isEmbeddingUnavailable =
-      msg.includes('OPENAI_API_KEY') ||
-      msg.includes('API key') ||
-      msg.includes('not set') ||
-      msg.includes('401') ||
-      msg.includes('Unauthorized');
-    if (isEmbeddingUnavailable) {
-      throw new Error(`Vector search unavailable: embedding API not configured — ${err.message}`);
-    }
-    throw new Error(`Vector search failed: could not embed query — ${err.message}`);
+  const topK = opts.topK ?? DEFAULT_TOP_K;
+  const config = resolveModelConfig();
+  const [queryVector] = await embedBatch([query], config);
+  if (!Array.isArray(queryVector) || queryVector.length !== config.dimensions) throw new Error('Query embedding dimensions do not match configured model');
+  const batchSize = Math.min(1000, Math.max(50, Number(process.env.VECTOR_BATCH_SIZE || 500)));
+  const maxChunks = Number(process.env.LOCAL_SEARCH_MAX_CHUNKS || 20000);
+  const cursor = CodeChunk.find({ repositoryId, embeddingModel: config.name, embedding: { $exists: true, $ne: [] } }).select('_id filePath startLine endLine symbolName chunkType content embedding embeddingModel').lean().cursor({ batchSize });
+  const results = [];
+  let count = 0;
+  for await (const d of cursor) {
+    if (++count > maxChunks) break;
+    const score = cosineSimilarity(queryVector, d.embedding);
+    if (score === null) continue;
+    results.push({ chunkId: String(d._id), filePath: d.filePath, startLine: d.startLine, endLine: d.endLine, symbolName: d.symbolName, chunkType: d.chunkType, content: d.content, score, source: 'vector' });
   }
-
-  // ── 2. Try Atlas, fall back to local cosine ───────────────────────────────
-  try {
-    return await atlasVectorSearch(queryVector, repositoryId, topK, candidates);
-  } catch (atlasErr) {
-    const msg = atlasErr.message || '';
-    const isAtlasUnavailable =
-      msg.includes('$vectorSearch') ||
-      msg.includes('vectorSearch') ||
-      msg.includes('requires additional configuration') ||
-      msg.includes('not supported') ||
-      msg.includes('Unrecognized pipeline stage') ||
-      msg.includes('Search index') ||
-      msg.includes('PlanExecutor error') ||
-      msg.includes('Atlas');
-
-    if (isAtlasUnavailable) {
-      console.warn('[vectorService] Atlas Vector Search unavailable, using local cosine fallback');
-      return localVectorSearch(queryVector, repositoryId, topK, candidates);
-    }
-    throw atlasErr;
-  }
+  if (!results.length) throw new Error(`No valid embeddings for model ${config.name}; re-index repository to enable semantic search`);
+  results.sort((a, b) => b.score - a.score);
+  return results.slice(0, topK).map((x, rank) => ({ ...x, rank }));
 }
 
-module.exports = { vectorSearch };
+module.exports = { vectorSearch, cosineSimilarity };
