@@ -1,378 +1,183 @@
-# RepoPilot — AI-Powered Codebase Intelligence Platform
+# RepoPilot · AI codebase intelligence
 
-RepoPilot is a full-stack MERN application that lets developers import any public GitHub repository or ZIP archive, then explore, search, and understand the codebase through AI-powered analysis. It combines a Monaco-based code viewer, an interactive dependency graph, and a RAG (Retrieval-Augmented Generation) chat interface grounded in the actual source files.
+**Prasad Anil Pawase** · [GitHub repository](https://github.com/prasad6425/RepoPilot-AI-Codebase-Intelligence)
 
----
+RepoPilot helps developers explore an unfamiliar codebase and trace the potential effects of a change. Import a public GitHub repository or a ZIP, open a definition and follow its dependencies back to the files that use it.
 
-## Problem Statement
+**The problem.** A text match can locate a function without explaining its callers, the routes it supports or where to check an AI-generated explanation.
 
-Onboarding to an unfamiliar codebase is slow and frustrating. Developers spend hours reading files, tracing call chains, and searching for where a feature lives — before writing a single line of code.
+**The approach.** RepoPilot combines a source browser, static graphs and ranked code excerpts in one MERN workspace. File paths and line ranges let a reviewer check answers against the imported source.
 
-RepoPilot solves this by:
+[Architecture](docs/ARCHITECTURE.md) · [API](docs/API_DOCUMENTATION.md) · [Postman](docs/postman/RepoPilot.postman_collection.json) · [Test results](docs/TESTING_REPORT.md) · [Limitations](docs/KNOWN_LIMITATIONS.md)
 
-- Indexing every file in a repository into searchable chunks.
-- Letting developers ask plain-English questions and receive answers cited to exact file lines.
-- Visualising module-level dependency graphs so architecture is immediately clear.
-- Providing a VS Code-quality editor so files can be read in context without leaving the browser.
+## What to try
 
----
-
-## Features
-
-| Feature | Description |
+| Core workflow | In the application |
 |---|---|
-| GitHub import | Paste any public GitHub URL — files are fetched via the GitHub zipball API |
-| ZIP upload | Drag-and-drop or browse a local `.zip` archive (up to 100 MB) |
-| Background indexing | Files are parsed, chunked, and embedded in a background job; the UI shows live status |
-| Monaco editor | Full syntax highlighting for JavaScript, Python, and plain text powered by VS Code's editor engine |
-| File tree + search | Collapsible directory tree with instant file-path search |
-| Dependency graph | Interactive React Flow diagram of inter-file imports with language filters and fit-to-view |
-| AI chat (RAG) | Ask questions in plain English; answers are grounded in retrieved code chunks with clickable source citations |
-| Hybrid search | BM25 keyword retrieval fused with vector (semantic) search via Reciprocal Rank Fusion |
-| Degraded mode | If vector search is unavailable, the system falls back to keyword-only and flags the response |
-| Multi-session chat | Create, switch between, and delete named chat sessions per repository |
-| JWT authentication | Secure cookie-based auth; all repository and chat data is user-scoped |
-| Responsive UI | Works on desktop and tablet; full-screen editor and dependency views |
+| Organize projects | Register, sign in and manage your own imports from the dashboard. |
+| Explore source | Open Explorer, filter paths, browse the file tree and read code in Monaco. |
+| Trace dependencies | Use Visualization to inspect imports, definitions and inferred service relationships. |
+| Review a change | Select a file or symbol in Impact Analysis and inspect the paths to consumers and possible tests. |
+| Maintain the index | Check progress, vector coverage and issues in Indexing Health. Re-index stored files or sync a GitHub import. |
 
----
+### Advanced features
 
-## Technology Stack
+- **Hybrid retrieval** combines BM25 keyword matches with cosine-ranked embeddings. The API reports the actual retrieval mode and fallback reason.
+- **AI Assistant** stores conversations and checks citation ranges against retrieved excerpts. Documentation can draft an overview, architecture notes, module or symbol explanations, API notes, onboarding instructions and a README.
+- **Incremental indexing** reuses matching files and chunks. Embedding repair can run independently.
 
-| Layer | Technology |
+Local MongoDB supports browsing, static analysis and keyword search without AI credentials. Generation needs an LLM provider. Semantic search additionally needs compatible OpenAI vectors and query embeddings. [Verification scope](docs/TESTING_REPORT.md) includes a live local ZIP workflow and keyword fallback. Live provider results remain unverified.
+
+## Architecture and technology
+
+```mermaid
+flowchart LR
+  UI[React 18 and Vite] -->|Axios with cookies| API[Node.js and Express]
+  API -->|Mongoose| DB[(MongoDB)]
+  API --> GH[GitHub REST API]
+  API --> Job[In-process indexing job]
+  Job --> Parse[Babel and Python AST]
+  Parse --> Chunks[Source chunks]
+  Chunks --> DB
+  Job --> Emb[OpenAI embeddings]
+  API --> Graph[Static analysis and impact]
+  Graph --> DB
+  API --> RAG[BM25, cosine and rank fusion]
+  RAG --> DB
+  RAG --> Emb
+  RAG --> LLM[Groq or OpenAI chat]
+```
+
+The client uses React Router, Tailwind CSS, React Flow, Dagre and Monaco. Express uses bcrypt, JWT cookies, Helmet, Multer and adm-zip. Jest runs the backend tests.
+
+1. **Indexing** filters an archive, stores files and queues a job. The job extracts symbols, splits source into line-addressable chunks and attempts embeddings. Check the job issue even after completion.
+2. **Hybrid RAG** runs keyword and vector searches concurrently, merges ranks, limits excerpts and checks the model's cited ranges. A response can fall back to a single ranking or report insufficient evidence.
+3. **Impact analysis** follows incoming references breadth-first from a selected node. The report includes distance, evidence paths, cycles and candidate tests.
+
+### Repository layout
+
+```text
+backend/
+  src/
+    app.js, server.js, config/             HTTP assembly and startup
+    routes/, controllers/, middleware/     request handling and access checks
+    jobs/, models/, utils/                 indexing, persistence and import helpers
+    services/                              parsers, chunker, dependency, embedding,
+                                           retrieval, chat and llm
+  tests/                                   Jest suites and fixtures
+frontend/
+  src/
+    pages/, layouts/, components/          dashboard and workspace views
+    context/, hooks/, services/            auth, state and API calls
+docs/                                      design, assessment evidence and Postman
+```
+
+MongoDB stores `users`, `repositories`, `repofiles`, `indexjobs`, `codechunks`, `chatsessions`, `chatmessages` and `analysissnapshots`. GitHub sync can also create `syncbackups`. See the [schema map](docs/ARCHITECTURE.md#data-model).
+
+## Run on Windows
+
+Use PowerShell, Git, Node.js and npm, MongoDB Community Server and Python 3 available as `python` for Python parsing. The tested versions were Node 24.21.0, npm 11.19.0, MongoDB 8.2.3 and Python 3.13.11. Compass is optional. Keep both development servers on localhost and [review dependency findings](docs/KNOWN_LIMITATIONS.md#submission-security-review) before sharing access.
+
+```powershell
+git clone https://github.com/prasad6425/RepoPilot-AI-Codebase-Intelligence.git
+Set-Location RepoPilot-AI-Codebase-Intelligence
+npm.cmd ci --prefix backend
+npm.cmd ci --prefix frontend
+if (!(Test-Path backend/.env)) { Copy-Item backend/.env.example backend/.env }
+```
+
+### Local MongoDB and Compass
+
+If installed as a Windows service, check `Get-Service MongoDB`. If stopped, run `Start-Service MongoDB` in an elevated PowerShell window. For a standalone installation with `mongod` on PATH, use a separate terminal instead.
+
+```powershell
+$dbPath = Join-Path $env:LOCALAPPDATA 'RepoPilot\data'
+New-Item -ItemType Directory -Force -Path $dbPath | Out-Null
+mongod --dbpath "$dbPath" --bind_ip 127.0.0.1 --port 27017
+```
+
+Connect Compass to `mongodb://127.0.0.1:27017/repopilot`. After registering and importing, refresh the database list. Compare `repositories.indexStatus` with the latest `indexjobs` entry and filter `repofiles` by its `repositoryId`. Avoid sharing source, vectors, account data or credentials in captures.
+
+### Environment
+
+Edit **backend/.env** locally. Replace the example JWT placeholder with a private random secret before starting. For a new setup this PowerShell command copies a random value to the clipboard without printing it. Paste it as `JWT_SECRET` and clear the clipboard.
+
+```powershell
+node -e "process.stdout.write(require('crypto').randomBytes(48).toString('hex'))" | Set-Clipboard
+```
+
+| Setting | Local configuration |
 |---|---|
-| Frontend | React 18 + Vite 5 |
-| Styling | Tailwind CSS 3 |
-| Code editor | Monaco Editor (`@monaco-editor/react`) |
-| Graph visualisation | React Flow 11 |
-| HTTP client | Axios |
-| Backend | Node.js 18+ + Express 4 |
-| Database | MongoDB (local or Atlas) + Mongoose 8 |
-| Authentication | JWT (jsonwebtoken) + bcrypt + HttpOnly cookies |
-| File handling | Multer (upload) + adm-zip (extraction) |
-| AI / LLM | Groq API (`llama-3.3-70b-versatile`) or OpenAI-compatible |
-| Embeddings | OpenAI Embeddings API (`text-embedding-3-small`) |
-| Keyword retrieval | Local BM25 |
-| Vector retrieval | Local cosine scoring |
-| Rank fusion | Reciprocal Rank Fusion (RRF) implemented in-process |
-| Code parsing | `@babel/parser` (JavaScript AST), Python ast worker |
-| Testing | Jest 30 + Babel-Jest |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017/repopilot` |
+| `PORT`, `CLIENT_URL` | `5000` and `http://localhost:5173` |
+| `NODE_ENV`, `JWT_EXPIRES_IN` | `development` and `7d` |
+| `GITHUB_TOKEN` | Optional for public GitHub API quotas. Leave blank for ZIP imports. |
+| `OPENAI_API_KEY`, `EMBEDDING_MODEL` | Optional for local keyword use. Default model is `text-embedding-3-small`. After configuring, restart and repair embeddings. |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_MAX_TOKENS` | Choose `groq` with `GROQ_API_KEY` or `openai` with `OPENAI_API_KEY`. Set a model available to that account. Example reply limit is 1024. |
+| Retrieval settings | [Example file](backend/.env.example) lists BM25, candidate, fusion, scan and context controls. Retrieval runs locally. `SEARCH_PROVIDER` does not switch to Atlas. |
 
----
+Leave provider keys blank for a local-only ZIP trial. Configured providers can receive source excerpts. Vite proxies `/api` to localhost port 5000. Only set `frontend/.env` variable `VITE_API_URL` when overriding that base, including `/api`. Never put secrets in Vite variables.
 
-## Architecture
+### Start the backend
 
-```
-Browser
-  │
-  ├─ React SPA (Vite dev server :5173)
-  │    ├─ AuthContext  — JWT session via HttpOnly cookie
-  │    ├─ useRepositories / useRepository — data hooks
-  │    ├─ useChat — RAG chat state machine
-  │    └─ Monaco Editor / React Flow
-  │
-  │  /api/* proxied to :5000
-  │
-  └─ Express API (:5000)
-       ├─ POST /api/auth/*          — register, login, logout, me
-       ├─ GET|POST|DELETE /api/repositories/*
-       │    ├─ GitHub import  → githubImport.js (GitHub zipball API)
-       │    ├─ ZIP upload     → archiveExtractor.js (adm-zip)
-       │    └─ Background job → indexingJob.js
-       │         ├─ chunkBuilder.js  — splits files into semantic chunks
-       │         ├─ embeddingService.js — calls OpenAI Embeddings API
-       │         └─ CodeChunk saved to MongoDB with embedding vector
-       ├─ GET|POST|DELETE /api/chat/*
-       │    └─ chatService.js (RAG pipeline)
-       │         ├─ bm25Service.js   — local BM25
-       │         ├─ vectorService.js — local cosine
-       │         ├─ rrfService.js    — Reciprocal Rank Fusion
-       │         └─ llmProvider.js   — Groq / OpenAI chat completion
-       └─ POST /api/search/*         — standalone keyword / semantic / hybrid
-```
-
-### RAG Pipeline (per chat message)
-
-1. User question → `bm25Service` (keyword) + `vectorService` (semantic) run concurrently.
-2. Results fused by `rrfService` (RRF, k = 60).
-3. Top-K chunks injected into a structured system prompt.
-4. `llmProvider` calls Groq (or OpenAI) with the prompt + conversation history.
-5. Answer parsed for `[file:line-line]` citation markers; citations validated against retrieved chunks.
-6. Response + citations persisted to `ChatMessage`; returned to client.
-
----
-
-## Folder Structure
-
-```
-repopilot/
-├── frontend/
-│   ├── index.html
-│   ├── vite.config.js          # dev server + /api proxy to :5000
-│   ├── tailwind.config.js
-│   ├── postcss.config.js
-│   ├── .env                    # VITE_API_URL
-│   └── src/
-│       ├── main.jsx
-│       ├── App.jsx             # BrowserRouter + route tree
-│       ├── index.css           # Tailwind directives + custom utilities
-│       ├── components/
-│       │   ├── chat/
-│       │   │   └── ChatPanel.jsx
-│       │   ├── FileTree.jsx
-│       │   ├── ImportGithubDialog.jsx
-│       │   ├── ImportZipDialog.jsx
-│       │   ├── Navbar.jsx
-│       │   ├── ProtectedRoute.jsx
-│       │   ├── RepoCard.jsx
-│       │   └── StatusBadge.jsx
-│       ├── context/
-│       │   └── AuthContext.jsx
-│       ├── hooks/
-│       │   ├── useChat.js
-│       │   ├── useRepositories.js
-│       │   └── useRepository.js
-│       ├── layouts/
-│       │   └── MainLayout.jsx
-│       ├── pages/
-│       │   ├── LandingPage.jsx
-│       │   ├── LoginPage.jsx
-│       │   ├── RegisterPage.jsx
-│       │   ├── DashboardPage.jsx
-│       │   ├── RepoPage.jsx        # editor + file tree + chat panel
-│       │   └── DependencyPage.jsx  # React Flow dependency graph
-│       └── services/
-│           ├── api.js              # Axios instance + error normaliser
-│           ├── authService.js
-│           ├── chatService.js
-│           └── repositoryService.js
-│
-└── backend/
-    ├── src/
-    │   ├── server.js           # entry point — connects DB, starts Express
-    │   ├── app.js              # middleware stack + route mounting
-    │   ├── config/
-    │   │   └── db.js           # Mongoose connection
-    │   ├── controllers/
-    │   │   ├── authController.js
-    │   │   ├── chatController.js
-    │   │   ├── repositoryController.js
-    │   │   └── searchController.js
-    │   ├── middleware/
-    │   │   ├── authMiddleware.js   # JWT cookie guard
-    │   │   ├── errorMiddleware.js
-    │   │   ├── notFoundMiddleware.js
-    │   │   └── uploadMiddleware.js # Multer (memory storage, 100 MB limit)
-    │   ├── models/
-    │   │   ├── User.js
-    │   │   ├── Repository.js
-    │   │   ├── RepoFile.js
-    │   │   ├── CodeChunk.js        # stores embedding vector
-    │   │   ├── IndexJob.js
-    │   │   ├── ChatSession.js
-    │   │   └── ChatMessage.js
-    │   ├── routes/
-    │   │   ├── authRoutes.js
-    │   │   ├── chatRoutes.js
-    │   │   ├── healthRoutes.js
-    │   │   ├── repositoryRoutes.js
-    │   │   └── searchRoutes.js
-    │   ├── services/
-    │   │   ├── chat/
-    │   │   │   └── chatService.js  # RAG orchestration
-    │   │   ├── chunker/
-    │   │   │   └── chunkBuilder.js
-    │   │   ├── dependency/
-    │   │   │   └── dependencyService.js
-    │   │   ├── embedding/
-    │   │   │   └── embeddingService.js
-    │   │   ├── llm/
-    │   │   │   └── llmProvider.js
-    │   │   └── retrieval/
-    │   │       ├── bm25Service.js
-    │   │       ├── vectorService.js
-    │   │       ├── rrfService.js
-    │   │       └── retrievalConfig.js
-    │   ├── jobs/
-    │   │   └── indexingJob.js
-    │   └── utils/
-    │       ├── archiveExtractor.js
-    │       ├── generateToken.js
-    │       └── githubImport.js
-    ├── tests/
-    │   ├── auth/
-    │   │   └── auth.test.js
-    │   ├── chat/
-    │   │   └── chatService.test.js
-    │   ├── chunker/
-    │   │   └── chunkBuilder.test.js
-    │   ├── embedding/
-    │   │   └── embeddingService.test.js
-    │   ├── parsers/
-    │   │   └── parser.test.js
-    │   ├── retrieval/
-    │   │   └── rrf.test.js
-    │   └── zip/
-    │       └── archiveExtractor.test.js
-    ├── .env.example
-    ├── babel.config.js
-    └── package.json
-```
-
----
-
-## Windows and local MongoDB
-
-Use Node.js 24 (the locally tested version), npm, Python 3.10+ as `python` on PATH for ast parsing, and a running MongoDB Community service. Compass can inspect the same database. Vite proxies /api to Express on port 5000. The backend loads backend/.env. Preserve any existing credentials.
+From the repository root in terminal one, run the following. Use `npm.cmd start` in the backend directory for execution without nodemon.
 
 ```powershell
 Set-Location backend
-npm ci
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
-# Configure .env locally before starting
-npm run dev
+npm.cmd run dev
 ```
 
-In a second terminal from the repository root:
+Check [API health](http://localhost:5000/api/health) for `database` equal to `connected`.
+
+### Start the frontend
+
+From the repository root in terminal two, run the following.
 
 ```powershell
 Set-Location frontend
-npm ci
-npm run dev
+npm.cmd run dev
 ```
 
-Set MONGODB_URI=mongodb://127.0.0.1:27017/repopilot, a long random JWT_SECRET and CLIENT_URL matching the Vite origin. Leave VITE_API_URL unset for same-origin cookies through the proxy. Choose LLM_PROVIDER and a model enabled for that provider. Set GROQ_API_KEY for Groq or OPENAI_API_KEY for OpenAI chat.
+Open [localhost:5173](http://localhost:5173), register a test account and upload a small ZIP with two JavaScript files where one imports the other. Wait for completion, open the imported file and inspect its callers.
 
-### Local retrieval
+## API overview
 
-Node computes BM25 and cosine similarity on ordinary MongoDB records, then sums 1 / (RRF_K + one-based rank) across lists. No Atlas indexes or CLI are needed. Semantic queries and document vectors use the same configured OpenAI model. An LLM key for Groq alone enables keyword-grounded chat. To enable vectors set OPENAI_API_KEY and EMBEDDING_MODEL in backend/.env, restart Express and use Indexing Health > Repair embeddings. Changing models requires repairing incompatible vectors. Repair sends source excerpts to the provider and can incur usage charges.
+All paths start with `/api`. Register or log in to obtain the HTTP-only cookie. [All 28 routes](docs/API_DOCUMENTATION.md) include inputs, response fields and errors.
 
-Defaults are SEARCH_PROVIDER=local (only local scoring is implemented), BM25_K1=1.5, BM25_B=0.75, RRF_K=60, KEYWORD_TOP_K=20, VECTOR_TOP_K=20, HYBRID_TOP_K=8 and CONTEXT_TOKEN_BUDGET=3000 estimated source tokens. LOCAL_SEARCH_MAX_CHUNKS=20000 limits scans. VECTOR_BATCH_SIZE sets cursor batches. Scores and timing appear under Retrieval details. Context estimates use four characters per token and exclude the instructions, history and reply.
-
-### Repository workspace
-
-- Overview uses a versioned graph, manifest facts, source references and a bounded, on-demand AI summary. Documentation generates Markdown drafts for export. Both can send retrieved excerpts to your configured LLM.
-- Explorer opens files and highlighted citation ranges. AI Assistant keeps session history. Visualization offers repository structure, file dependencies, system architecture, symbols and functions, and change impact.
-- Click a node to inspect links or open source. Expand folders and files in Structure. Search narrows the graph before its 250-node display cap. Inferred links use dashed lines. Static name matches do not prove runtime behavior.
-- Impact walks reverse imports, calls, inheritance and matched HTTP or WebSocket routes. Red indicates the target, orange first-hop dependents and yellow more distant dependents. Depth is 1?12. Review evidence before changing code.
-- Indexing Health checks stored vector dimensions and model compatibility. Re-index uses stored files. Sync downloads the current public GitHub default branch, saves prior changed and removed files in syncbackups, then updates the local index. Retry interrupted sync on the same host. The application never writes to the source repository.
-
-## Environment Variables
-
-### `backend/.env`
-
-Copy `backend/.env.example` to `backend/.env` and fill in the values.
-
-| Variable | Required | Description |
-|---|---|---|
-| `PORT` | No | Express port (default `5000`) |
-| `CLIENT_URL` | Yes | Frontend origin for CORS (e.g. `http://localhost:5173`) |
-| `MONGODB_URI` | Yes | MongoDB connection string |
-| `JWT_SECRET` | Yes | Long random string for signing JWTs (min 32 chars) |
-| `JWT_EXPIRES_IN` | No | Token lifetime (default `7d`) |
-| `NODE_ENV` | No | `development` or `production` |
-| `GITHUB_TOKEN` | No | GitHub personal access token — raises rate limit from 60 to 5000 req/hr |
-| `LLM_PROVIDER` | No | `groq` (default) or `openai` |
-| `LLM_MODEL` | No | Model name (choose a supported model) |
-| `LLM_MAX_TOKENS` | No | Max tokens in assistant reply (default `1024`) |
-| `GROQ_API_KEY` | Yes* | Required when `LLM_PROVIDER=groq`. Free at https://console.groq.com |
-| `OPENAI_API_KEY` | Yes* | Required for embeddings and when `LLM_PROVIDER=openai` |
-| `EMBEDDING_MODEL` | No | `text-embedding-3-small` (default), `text-embedding-3-large`, or `text-embedding-ada-002` |
-
-\* At least one LLM key is required for AI chat. `OPENAI_API_KEY` is required for embeddings (vector search).
-
-### `frontend/.env`
-
-| Variable | Value |
+| Area | Examples |
 |---|---|
-| `VITE_API_URL` | `/api (default)` |
-
----
-
-## API Documentation
-
-All endpoints are prefixed with `/api`. Protected endpoints require a valid JWT stored in the `repopilot_token` HttpOnly cookie (set automatically on login/register).
-
-### Authentication
-
-| Method | Endpoint | Auth | Body | Description |
-|---|---|---|---|---|
-| `POST` | `/api/auth/register` | — | `{ name, email, password }` | Create account; sets JWT cookie |
-| `POST` | `/api/auth/login` | — | `{ email, password }` | Sign in; sets JWT cookie |
-| `POST` | `/api/auth/logout` | — | — | Clears JWT cookie |
-| `GET` | `/api/auth/me` | ✓ | — | Returns current user `{ _id, name, email }` |
-
-### Repositories
-
-| Method | Endpoint | Auth | Body / Query | Description |
-|---|---|---|---|---|
-| `GET` | `/api/repositories` | ✓ | — | List all repositories owned by the user |
-| `POST` | `/api/repositories/github` | ✓ | `{ url }` | Import a public GitHub repository by URL |
-| `POST` | `/api/repositories/upload` | ✓ | `multipart/form-data` field `archive` | Upload a ZIP archive |
-| `GET` | `/api/repositories/:id` | ✓ | — | Get repository details + latest index job |
-| `DELETE` | `/api/repositories/:id` | ✓ | — | Delete repository and all associated data |
-| `GET` | `/api/repositories/:id/tree` | ✓ | — | Get nested file tree object |
-| `GET` | `/api/repositories/:id/files` | ✓ | `?q=&language=` | Search files by path / language |
-| `GET` | `/api/repositories/:id/files/content` | ✓ | `?path=` | Get file content + metadata |
-| `GET` | `/api/repositories/:id/dependencies` | ✓ | — | Get dependency graph `{ nodes, edges }` |
-
-### Chat
-
-| Method | Endpoint | Auth | Body / Query | Description |
-|---|---|---|---|---|
-| `POST` | `/api/chat/sessions` | ✓ | `{ repositoryId, title? }` | Create a new chat session |
-| `GET` | `/api/chat/sessions` | ✓ | `?repositoryId=` | List sessions (optionally filtered by repo) |
-| `GET` | `/api/chat/sessions/:sessionId` | ✓ | — | Get a single session |
-| `DELETE` | `/api/chat/sessions/:sessionId` | ✓ | — | Delete session and all its messages |
-| `GET` | `/api/chat/sessions/:sessionId/messages` | ✓ | — | Get all messages in a session |
-| `POST` | `/api/chat/sessions/:sessionId/messages` | ✓ | `{ question }` | Send a question; returns `{ message, degraded }` |
-
-### Search (standalone)
-
-| Method | Endpoint | Auth | Body | Description |
-|---|---|---|---|---|
-| `POST` | `/api/search/keyword` | ✓ | `{ query, repositoryId, topK? }` | BM25 keyword search |
-| `POST` | `/api/search/semantic` | ✓ | `{ query, repositoryId, topK? }` | Vector semantic search |
-| `POST` | `/api/search/hybrid` | ✓ | `{ query, repositoryId, topK?, k? }` | Hybrid RRF search |
-
-### Health
-
-| Method | Endpoint | Auth | Description |
-|---|---|---|---|
-| `GET` | `/api/health` | — | Returns `{ status: "ok" }` |
-
----
+| Health and identity | `GET /health`, `GET /auth/me` |
+| Import and browse | `POST /repositories/upload`, `GET /repositories/:id/tree` |
+| Analysis and indexing | `GET /repositories/:id/intelligence/impact`, `POST /repositories/:id/intelligence/index` |
+| Search and conversation | `POST /search/hybrid`, `POST /chat/sessions/:sessionId/messages` |
 
 ## Testing
 
-Tests live in `backend/tests/` and use Jest with Babel-Jest for ESM transform support. All tests run without a live database or external API — dependencies are mocked.
+From the root, run the configured checks in their respective packages.
 
-### Run all tests
-
-```bash
-cd backend
-npm test
+```powershell
+Push-Location backend
+npm.cmd test -- --runInBand
+Pop-Location
+Push-Location frontend
+npm.cmd run build
+Pop-Location
 ```
 
-### Test suites
+On 22 December 2026 at `ed03bed`, all **196 tests in 11 suites passed** on rerun. Vite built successfully with a 535.03 kB JavaScript chunk warning. [Testing report](docs/TESTING_REPORT.md) distinguishes mocked tests, local integration checks and outstanding manual work.
 
-| Suite | File | What it covers |
-|---|---|---|
-| Auth | `tests/auth/auth.test.js` | JWT generation/verification, cookie options, bcrypt hashing, tamper detection |
-| Chat service | `tests/chat/chatService.test.js` | RAG orchestration, degraded mode, citation extraction, prompt assembly, history trimming |
-| RRF | `tests/retrieval/rrf.test.js` | Reciprocal Rank Fusion scoring, deduplication, source metadata, topK, configurable k |
-| Chunk builder | `tests/chunker/chunkBuilder.test.js` | File chunking logic for JS and Python |
-| Embedding service | `tests/embedding/embeddingService.test.js` | Embedding API call and response normalisation |
-| Parser | `tests/parsers/parser.test.js` | AST-based symbol extraction |
-| Archive extractor | `tests/zip/archiveExtractor.test.js` | ZIP extraction, top-level stripping, file filtering |
+## Screenshots
 
----
+Pending review and capture. See the [submission checklist](docs/SUBMISSION_CHECKLIST.md).
 
-## Intelligence routes
+## Demonstration video
 
-Under /api/repositories/:id/intelligence, authenticated owners can GET /health, /graph and /impact?target=...&depth=4. POST /index accepts action repair, reindex or sync. POST /documentation accepts kind overview, architecture, module, api, onboarding, symbol or readme and a graph target ID for scoped drafts.
+Pending recording and link verification.
 
-## Validation and limits
+## Code0 development experience
 
-Run `npm test -- --runInBand` in backend (loopback access required) and `npm run build` in frontend. See [implementation report](docs/IMPLEMENTATION_REPORT.md) for observed results. Static analysis supports a subset of JS and Python patterns. Dynamic imports, framework route prefixes, runtime polymorphism and arbitrary aliases may be missed. Imported data is untrusted. Secret filtering is heuristic. Review inputs before enabling external providers.
+[Activity log](docs/CODE0_EXPERIENCE.md) records five CodeZero investigations, the prompts, screenshots and verification by revision.
 
-Local scans scale linearly with the scanned corpus and vector dimension. Keyword search holds scanned text in memory. The scan cap can omit relevant files. Parsing a graph reads whole files and caches one MongoDB document, subject to the BSON size limit. Large repository performance is unverified. Future improvements include paged graph storage, stronger binding resolution, a durable job queue and evaluation with live semantic vectors.
+## Limitations and next steps
+
+Local scans are bounded, the graph displays up to 250 nodes at a time and static links can miss runtime behavior. Priorities include dependency upgrades, chat retention controls, scalable retrieval and browser regression tests. See [known limitations](docs/KNOWN_LIMITATIONS.md), the [original audit](docs/IMPLEMENTATION_AUDIT.md) and the [historical implementation report](docs/IMPLEMENTATION_REPORT.md).

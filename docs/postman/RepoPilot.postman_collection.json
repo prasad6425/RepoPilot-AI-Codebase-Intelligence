@@ -1,0 +1,520 @@
+{
+  "info": {
+    "name": "RepoPilot | Local API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Set private environment values per API_DOCUMENTATION.md. Run individually. Cleanup deletes data."
+  },
+  "item": [
+    {
+      "name": "Basics",
+      "item": [
+        {
+          "name": "Service health",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/health",
+            "header": [],
+            "description": "Public. 200 {status, database, timestamp}. Database is connected or disconnected.. No route-specific error"
+          }
+        },
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/register",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Public. 201 {_id, name, email} and cookie. 400 missing or short input, 409 existing email",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/login",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Public. 200 {_id, name, email} and cookie. 400 missing fields, 401 invalid credentials",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Current user",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/auth/me",
+            "header": [],
+            "description": "Cookie. 200 {_id, name, email, createdAt}. 401 invalid session"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Repositories",
+      "item": [
+        {
+          "name": "List repositories",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/repositories",
+            "header": [],
+            "description": "Cookie. 200 Repository[] owned by caller, newest first. Common only"
+          }
+        },
+        {
+          "name": "Import GitHub",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/repositories/github",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 201 Import with githubUrl and defaultBranch. 400 missing or non-string URL, 409 same trimmed URL for owner, 500 invalid format, private repo, quota or download failure",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"url\": \"{{githubUrl}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.environment.set(\"repositoryId\", pm.response.json().repository._id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload ZIP",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/repositories/upload",
+            "header": [],
+            "description": "Cookie. 201 Import with name derived from filename. 400 absent file, 422 extraction failure or empty selection, 500 Multer rejection including oversize",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "archive",
+                  "type": "file",
+                  "src": null
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.environment.set(\"repositoryId\", pm.response.json().repository._id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Repository status",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}",
+            "header": [],
+            "description": "Cookie. 200 Repository plus latestJob (progress and issue or null). R"
+          }
+        },
+        {
+          "name": "Browse tree",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/tree",
+            "header": [],
+            "description": "Cookie. 200 Nested name map. Directories have __type=dir and __children. Leaves have __type=file and File fields.. R"
+          }
+        },
+        {
+          "name": "Find files",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/files?q={{filter}}&language={{language}}",
+            "header": [],
+            "description": "Cookie. 200 File[] sorted by path, up to 200. Optional q matches literal path text ignoring case, first 200 characters. Optional language is exact.. R, 400 invalid filter"
+          }
+        },
+        {
+          "name": "Read source",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/files/content?path={{filePath}}",
+            "header": [],
+            "description": "Cookie. 200 File plus content for exact trimmed path. R, 400 missing path, 404 missing file"
+          }
+        },
+        {
+          "name": "File imports",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/dependencies",
+            "header": [],
+            "description": "Cookie. 200 {nodes, edges, statistics} with import degrees and connected or isolated file totals. R, 409 incomplete"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Intelligence",
+      "item": [
+        {
+          "name": "Index health",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/intelligence/health",
+            "header": [],
+            "description": "Cookie. 200 {status, last, interrupted, configured, ready, reason} plus model, dimensions and total, embedded, missing, invalid, excluded when supported. R. Unsupported model returns readiness false"
+          }
+        },
+        {
+          "name": "Architecture and symbols",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/intelligence/graph",
+            "header": [],
+            "description": "Cookie. 200 {nodes, edges, routes, warnings, cycles}. Use nodes[].id for target.. R, 409 incomplete"
+          }
+        },
+        {
+          "name": "Change impact",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/intelligence/impact?target={{target}}&depth=4",
+            "header": [],
+            "description": "Cookie. 200 {target, depth, affected, tests, cycles, limitations, verification}. Each affected item has id, distance and path. Depth defaults to 4.. R, 400 invalid file or symbol target or noninteger depth outside 1–12, 409 incomplete"
+          }
+        },
+        {
+          "name": "Generate documentation",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/intelligence/documentation",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 200 {answer, citations, degraded, retrieval}, possibly cached for overview. R, 400 unknown kind or required node missing, 409 incomplete, 500 generation failure",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"kind\": \"overview\",\n  \"target\": \"{{target}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "reindex",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/intelligence/index",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 202 IndexJob queued. Poll index health.. R, 400 invalid action or ZIP sync, 409 active job or repair blocked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"reindex\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "repair",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/intelligence/index",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 202 IndexJob queued. Poll index health.. R, 400 invalid action or ZIP sync, 409 active job or repair blocked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"repair\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "sync",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}/intelligence/index",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 202 IndexJob queued. Poll index health.. R, 400 invalid action or ZIP sync, 409 active job or repair blocked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"action\": \"sync\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Search",
+      "item": [
+        {
+          "name": "Keyword search",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/search/keyword",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 200 Ranked with mode keyword. R, 400 invalid query",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repositoryId\": \"{{repositoryId}}\",\n  \"query\": \"{{query}}\",\n  \"topK\": 8\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Semantic search",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/search/semantic",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 200 Ranked with mode semantic. R, 400 invalid query, 503 {mode: unavailable, message, results: []} on vector failure",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repositoryId\": \"{{repositoryId}}\",\n  \"query\": \"{{query}}\",\n  \"topK\": 8\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Hybrid search",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/search/hybrid",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 200 Ranked with fused hits, degraded, reason, retrieval and rrfK. Mode can be keyword, semantic, hybrid or unavailable.. R, 400 invalid query. Inspect mode even on 200",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repositoryId\": \"{{repositoryId}}\",\n  \"query\": \"{{query}}\",\n  \"topK\": 8,\n  \"k\": 60\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Chat",
+      "item": [
+        {
+          "name": "Create session",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/chat/sessions",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 201 Session. R, 409 incomplete",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repositoryId\": \"{{repositoryId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) pm.environment.set(\"sessionId\", pm.response.json()._id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List sessions",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/sessions?repositoryId={{repositoryId}}",
+            "header": [],
+            "description": "Cookie. 200 Session[] for caller by descending updatedAt. Optional repositoryId filter.. 400 malformed filter ID"
+          }
+        },
+        {
+          "name": "Read session",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/sessions/{{sessionId}}",
+            "header": [],
+            "description": "Cookie. 200 Session. S"
+          }
+        },
+        {
+          "name": "Read history",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/chat/sessions/{{sessionId}}/messages",
+            "header": [],
+            "description": "Cookie. 200 Message[] oldest first. S"
+          }
+        },
+        {
+          "name": "Ask a question",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/chat/sessions/{{sessionId}}/messages",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "description": "Cookie. 200 {message, mode, retrieval, degraded}. Message contains assistant text and citations.. S, R, 400 invalid question, 409 incomplete, 500 provider failure",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"{{question}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cleanup",
+      "item": [
+        {
+          "name": "Delete session",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/chat/sessions/{{sessionId}}",
+            "header": [],
+            "description": "Cookie. 200 {message}. Removes session and its messages.. S"
+          }
+        },
+        {
+          "name": "Delete repository",
+          "request": {
+            "method": "DELETE",
+            "url": "{{baseUrl}}/repositories/{{repositoryId}}",
+            "header": [],
+            "description": "Cookie. 200 {message}. Removes indexed data and backups. Chats remain.. R, 409 queued or processing"
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/auth/logout",
+            "header": [],
+            "description": "Public. 200 {message} and expired cookie. Common only"
+          }
+        }
+      ]
+    }
+  ]
+}
