@@ -20,10 +20,16 @@ async function persistChunks(repositoryId, fileId, rawChunks) {
   if (rawChunks.length === 0) {
     await CodeChunk.deleteMany({ fileId });
     await RepoFile.findByIdAndUpdate(fileId, { chunkCount: 0 });
-    return 0;
+    return {chunkCount:0,reused:0};
   }
 
-  const ops = rawChunks.map((chunk) => ({
+  const old = await CodeChunk.find({repositoryId,fileId}).select('chunkIndex contentHash startLine endLine symbolName chunkType').lean()
+  const previous = new Map(old.map(c=>[c.chunkIndex,c]))
+  const changed = rawChunks.filter(c=>{
+    const item = previous.get(c.chunkIndex)
+    return !item || ['contentHash','startLine','endLine','symbolName','chunkType'].some(k=>item[k]!==c[k])
+  })
+  const ops = changed.map((chunk) => ({
     updateOne: {
       filter: { fileId, chunkIndex: chunk.chunkIndex },
       update: {
@@ -39,7 +45,7 @@ async function persistChunks(repositoryId, fileId, rawChunks) {
           contentHash: chunk.contentHash,
           chunkIndex: chunk.chunkIndex,
           // Reset embeddings so the embedding job knows to re-embed changed chunks
-          embedding: [],
+          embedding: [], embeddingModel: '',
           bm25Tokens: [],
         },
       },
@@ -47,14 +53,14 @@ async function persistChunks(repositoryId, fileId, rawChunks) {
     },
   }));
 
-  await CodeChunk.bulkWrite(ops, { ordered: false });
+  if (ops.length) await CodeChunk.bulkWrite(ops, { ordered: false });
 
   // Remove stale chunks from a previous (larger) index run
   await CodeChunk.deleteMany({ fileId, chunkIndex: { $gte: rawChunks.length } });
 
   await RepoFile.findByIdAndUpdate(fileId, { chunkCount: rawChunks.length });
 
-  return rawChunks.length;
+  return {chunkCount:rawChunks.length,reused:rawChunks.length-changed.length};
 }
 
 module.exports = { persistChunks };

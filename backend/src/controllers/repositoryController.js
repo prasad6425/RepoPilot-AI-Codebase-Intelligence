@@ -21,7 +21,7 @@ async function findOwnedRepo(repoId, userId) {
     err.status = 400;
     throw err;
   }
-  const repo = await Repository.findById(repoId);
+  const repo = await Repository.findById(repoId).select('+workerPid');
   if (!repo) {
     const err = new Error('Repository not found');
     err.status = 404;
@@ -48,7 +48,7 @@ async function persistImport({ userId, name, description, source, githubUrl, def
     githubUrl:     githubUrl     || undefined,
     defaultBranch: defaultBranch || 'main',
     languages:     [...languageSet],
-    indexStatus:   'queued',
+    indexStatus:   'queued', workerPid: process.pid,
     fileCount:     files.length,
   });
 
@@ -164,8 +164,9 @@ const listRepos = async (req, res, next) => {
 const getRepo = async (req, res, next) => {
   try {
     const repo = await findOwnedRepo(req.params.id, req.user._id);
-    const latestJob = await IndexJob.findOne({ repositoryId: repo._id }).sort({ createdAt: -1 }).select('status filesTotal filesProcessed errorMessage');
-    res.json({ ...repo.toObject(), latestJob: latestJob || null });
+    const latestJob = await IndexJob.findOne({ repositoryId: repo._id }).sort({ createdAt: -1 }).select('status filesTotal filesProcessed issue');
+    const {workerPid,...metadata}=repo.toObject()
+    res.json({ ...metadata, latestJob: latestJob || null });
   } catch (err) {
     if (err.status) res.status(err.status);
     next(err);
@@ -177,8 +178,12 @@ const getRepo = async (req, res, next) => {
 const deleteRepo = async (req, res, next) => {
   try {
     const repo = await findOwnedRepo(req.params.id, req.user._id);
+    if (['processing','queued'].includes(repo.indexStatus)) return res.status(409).json({message:'Wait for indexing to finish.'})
     await RepoFile.deleteMany({ repositoryId: repo._id });
     await IndexJob.deleteMany({ repositoryId: repo._id });
+    await require('../models/CodeChunk').deleteMany({repositoryId:repo._id})
+    await require('../services/dependency/snapshot').Snapshot.deleteMany({repositoryId:repo._id})
+    await mongoose.connection.collection('syncbackups').deleteMany({'file.repositoryId':repo._id})
     await Repository.findByIdAndDelete(repo._id);
     res.json({ message: 'Repository deleted successfully' });
   } catch (err) {
@@ -197,12 +202,12 @@ const getTree = async (req, res, next) => {
       .sort({ filePath: 1 });
 
     // Build a nested tree structure from flat file paths
-    const root = {};
+    const root = Object.create(null);
     for (const file of files) {
       const parts = file.filePath.split('/');
       let node = root;
       for (let i = 0; i < parts.length - 1; i++) {
-        if (!node[parts[i]]) node[parts[i]] = { __type: 'dir', __children: {} };
+        if (!node[parts[i]]) node[parts[i]] = { __type: 'dir', __children: Object.create(null) };
         node = node[parts[i]].__children;
       }
       const filename = parts[parts.length - 1];
@@ -229,7 +234,8 @@ const searchFiles = async (req, res, next) => {
 
     const { q = '', language } = req.query;
     const filter = { repositoryId: req.params.id };
-    if (q)        filter.filePath = { $regex: q, $options: 'i' };
+    if (typeof q !== 'string' || (language && typeof language !== 'string')) return res.status(400).json({message:'Invalid filter'})
+    if (q) filter.filePath = { $regex: q.slice(0,200).replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'), $options: 'i' };
     if (language) filter.language = language;
 
     const files = await RepoFile.find(filter)
@@ -298,5 +304,5 @@ module.exports = {
   importGithubRepo, uploadZipRepo,
   listRepos, getRepo, deleteRepo,
   getTree, searchFiles, getFileContent,
-  getDependencies,
+  getDependencies, findOwnedRepo,
 };

@@ -7,7 +7,7 @@ const register = async (req, res, next) => {
   try {
     const { name, email, password } = req.body;
 
-    if (!name || !email || !password) {
+    if (![name,email,password].every(value=>typeof value==='string' && value.trim())) {
       res.status(400);
       throw new Error('Name, email and password are required');
     }
@@ -43,7 +43,7 @@ const login = async (req, res, next) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (![email,password].every(value=>typeof value==='string' && value.trim())) {
       res.status(400);
       throw new Error('Email and password are required');
     }

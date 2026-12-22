@@ -49,6 +49,10 @@ async function openaiChat(messages, config) {
     )
   );
 
+  if (config.metrics && response.data.usage) {
+    const {prompt_tokens, completion_tokens, total_tokens} = response.data.usage
+    config.metrics.usage = {prompt_tokens, completion_tokens, total_tokens}
+  }
   return response.data.choices[0].message.content;
 }
 
@@ -76,6 +80,10 @@ async function groqChat(messages, config) {
     )
   );
 
+  if (config.metrics && response.data.usage) {
+    const {prompt_tokens, completion_tokens, total_tokens} = response.data.usage
+    config.metrics.usage = {prompt_tokens, completion_tokens, total_tokens}
+  }
   return response.data.choices[0].message.content;
 }
 

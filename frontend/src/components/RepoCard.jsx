@@ -62,7 +62,7 @@ export default function RepoCard({ repo, onDelete }) {
         </div>
         <div className="flex items-center gap-1 text-xs text-slate-500 shrink-0">
           <FileCode2 className="w-3 h-3" />
-          {repo.fileCount} files
+          {repo.fileCount} files {repo.chunkCount != null && <span> &bull; {repo.chunkCount} chunks</span>}
         </div>
       </div>
 

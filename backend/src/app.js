@@ -23,11 +23,22 @@ app.use(
   })
 );
 
-app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
+app.use(morgan(':method :status :response-time ms'));
 
 app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
+
+const requests = new Map()
+app.use('/api', (req,res,next)=>{
+  if(req.method !== 'POST') return next()
+  const now = Date.now()
+  for(const [key,bucket] of requests) if(bucket.until <= now) requests.delete(key)
+  const bucket=requests.get(req.ip) || {count:0,until:now+60000}
+  requests.set(req.ip,bucket)
+  if(++bucket.count>60) return res.status(429).json({message:'Too many requests. Try again in a minute.'})
+  next()
+})
 
 app.use('/api/health',       healthRoutes);
 app.use('/api/auth',         authRoutes);

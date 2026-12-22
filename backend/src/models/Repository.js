@@ -45,6 +45,7 @@ const repositorySchema = new mongoose.Schema(
       enum: ['pending', 'queued', 'processing', 'completed', 'failed'],
       default: 'pending',
     },
+    workerPid: {type:Number,select:false},
     fileCount: {
       type: Number,
       default: 0,

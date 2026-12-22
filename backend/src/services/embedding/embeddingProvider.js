@@ -71,6 +71,9 @@ async function openaiEmbed(texts, modelName) {
 
   // OpenAI returns data sorted by index field — sort defensively
   const sorted = response.data.data.sort((a, b) => a.index - b.index);
+  if (response.data.model !== modelName || sorted.length !== texts.length || sorted.some((d,i) => d.index !== i)) {
+    throw new Error('Incompatible embedding response')
+  }
   return sorted.map((d) => d.embedding);
 }
 

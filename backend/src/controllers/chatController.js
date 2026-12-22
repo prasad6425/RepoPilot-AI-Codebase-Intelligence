@@ -57,7 +57,7 @@ const createSession = async (req, res, next) => {
 
     res.status(201).json(session);
   } catch (err) {
-    if (err.status) res.status(err.status);
+    if (!err.isAxiosError && err.status) res.status(err.status);
     next(err);
   }
 };
@@ -75,7 +75,7 @@ const listSessions = async (req, res, next) => {
     const sessions = await ChatSession.find(filter).sort({ updatedAt: -1 }).select('-__v');
     res.json(sessions);
   } catch (err) {
-    if (err.status) res.status(err.status);
+    if (!err.isAxiosError && err.status) res.status(err.status);
     next(err);
   }
 };
@@ -87,7 +87,7 @@ const getSession = async (req, res, next) => {
     const session = await assertSessionOwnership(req.params.sessionId, req.user._id);
     res.json(session);
   } catch (err) {
-    if (err.status) res.status(err.status);
+    if (!err.isAxiosError && err.status) res.status(err.status);
     next(err);
   }
 };
@@ -101,7 +101,7 @@ const deleteSession = async (req, res, next) => {
     await ChatSession.findByIdAndDelete(session._id);
     res.json({ message: 'Session deleted' });
   } catch (err) {
-    if (err.status) res.status(err.status);
+    if (!err.isAxiosError && err.status) res.status(err.status);
     next(err);
   }
 };
@@ -116,7 +116,7 @@ const getMessages = async (req, res, next) => {
       .select('-__v');
     res.json(messages);
   } catch (err) {
-    if (err.status) res.status(err.status);
+    if (!err.isAxiosError && err.status) res.status(err.status);
     next(err);
   }
 };
@@ -135,14 +135,14 @@ const askHandler = async (req, res, next) => {
     const trimmedQuestion = question.trim().slice(0, 2000);
 
     // Persist user message
-    await ChatMessage.create({
+    const userMessage = await ChatMessage.create({
       sessionId: session._id,
       role:      'user',
       content:   trimmedQuestion,
     });
 
     // Build history for context (last MAX_HISTORY_TURNS * 2 messages)
-    const recentMessages = await ChatMessage.find({ sessionId: session._id })
+    const recentMessages = await ChatMessage.find({ sessionId: session._id, _id: {$lt:userMessage._id} })
       .sort({ createdAt: -1 })
       .limit(14)
       .select('role content');
@@ -152,7 +152,7 @@ const askHandler = async (req, res, next) => {
     }));
 
     // Run RAG pipeline
-    const { answer, citations, degraded } = await askQuestion(
+    const { answer, citations, degraded, retrieval } = await askQuestion(
       trimmedQuestion,
       session.repositoryId.toString(),
       history
@@ -163,7 +163,7 @@ const askHandler = async (req, res, next) => {
       sessionId: session._id,
       role:      'assistant',
       content:   answer,
-      citations,
+      citations, retrieval, degraded,
     });
 
     // Update session title from first question if still default
@@ -174,11 +174,11 @@ const askHandler = async (req, res, next) => {
     }
 
     res.json({
-      message: assistantMsg,
+      message: assistantMsg, mode: retrieval.mode, retrieval,
       degraded,
     });
   } catch (err) {
-    if (err.status) res.status(err.status);
+    if (!err.isAxiosError && err.status) res.status(err.status);
     next(err);
   }
 };

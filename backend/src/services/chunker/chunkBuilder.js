@@ -93,6 +93,17 @@ function buildChunks(filePath, source, parseResult, cfg = {}) {
   }
 
   // ── 6. Assign sequential chunkIndex, filter empties ──────────────────────
+  // Include bootstrap and route statements outside declarations.
+  const covered = new Uint8Array(lines.length)
+  for (const chunk of chunks) covered.fill(1,chunk.startLine-1,chunk.endLine)
+  for (let start=0; start<lines.length;) {
+    if (covered[start]) { start++; continue }
+    let stop=start+1
+    while (stop<lines.length && !covered[stop] && stop-start<MAX_CHUNK_LINES) stop++
+    const text=lines.slice(start,stop).join('\n')
+    if(text.trim()) chunks.push(makeChunk(filePath,language,text,start+1,stop,'sliding-window',''))
+    start=stop
+  }
   return chunks
     .filter((c) => c.content.trim().length > 0)
     .map((c, i) => ({ ...c, chunkIndex: i }));

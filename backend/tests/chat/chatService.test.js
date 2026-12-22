@@ -30,7 +30,7 @@ beforeEach(() => {
   keywordSearch.mockResolvedValue([CHUNK_A, CHUNK_B]);
   vectorSearch.mockResolvedValue([CHUNK_B, CHUNK_C]);
   chatCompletion.mockResolvedValue(
-    'The login function is in [src/auth.js:1-30]. Hashing is done in [src/utils.js:10-25].'
+    'The login function is in [src/auth.js:1-1]. Hashing is done in [src/utils.js:10-10].'
   );
 });
 
@@ -74,9 +74,9 @@ describe('askQuestion – degraded mode', () => {
 
   test('still returns an answer in degraded mode (keyword-only fallback)', async () => {
     vectorSearch.mockRejectedValue(new Error('timeout'));
-    chatCompletion.mockResolvedValue('Answer from keyword only.');
+    chatCompletion.mockResolvedValue('Answer from keyword only. [src/auth.js:1-1]');
     const { answer } = await askQuestion('q', 'repo1');
-    expect(answer).toBe('Answer from keyword only.');
+    expect(answer).toBe('Answer from keyword only. [src/auth.js:1-1]');
   });
 
   test('still calls chatCompletion in degraded mode', async () => {
@@ -112,12 +112,10 @@ describe('askQuestion – citation extraction', () => {
     expect(citations.every((c) => c.filePath !== 'invented/file.js')).toBe(true);
   });
 
-  test('falls back to top-3 implicit citations when model cites nothing', async () => {
+  test('omits implicit citations when model cites nothing', async () => {
     chatCompletion.mockResolvedValue('Here is a general answer with no citations.');
     const { citations } = await askQuestion('q', 'repo1');
-    // Should surface up to 3 implicit citations from retrieved chunks
-    expect(citations.length).toBeGreaterThan(0);
-    expect(citations.length).toBeLessThanOrEqual(3);
+    expect(citations).toEqual([]);
   });
 
   test('each citation has chunkId, filePath, startLine, endLine', async () => {
@@ -185,10 +183,7 @@ describe('askQuestion – prompt assembly', () => {
     keywordSearch.mockResolvedValue([]);
     vectorSearch.mockResolvedValue([]);
     await askQuestion('q', 'repo1');
-    const [messages] = chatCompletion.mock.calls[0];
-    const userMsg = messages[messages.length - 1].content;
-    // No <context> tags when there are no chunks
-    expect(userMsg).not.toContain('<context');
+    expect(chatCompletion).not.toHaveBeenCalled();
   });
 });
 

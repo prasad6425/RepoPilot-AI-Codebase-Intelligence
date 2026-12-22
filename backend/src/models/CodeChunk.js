@@ -71,4 +71,6 @@ const codeChunkSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+codeChunkSchema.index({repositoryId:1,fileId:1,chunkIndex:1});
+codeChunkSchema.index({repositoryId:1,embeddingModel:1});
 module.exports = mongoose.model('CodeChunk', codeChunkSchema);

@@ -26,6 +26,18 @@ export default function useRepositories() {
 
   useEffect(() => { load() }, [load])
 
+  useEffect(() => {
+    if (!repos.some(repo => ['queued','processing'].includes(repo.indexStatus))) return
+    let cancelled=false
+    const timer=setTimeout(async()=>{
+      try {
+        const updated=await listRepositories()
+        if(!cancelled) setRepos(updated)
+      } catch(err){ if(!cancelled) setError(err.message) }
+    },3000)
+    return ()=>{cancelled=true; clearTimeout(timer)}
+  }, [repos])
+
   const importGithub = async (url) => {
     const { repository } = await importGithubRepo(url)
     setRepos((prev) => [repository, ...prev])
