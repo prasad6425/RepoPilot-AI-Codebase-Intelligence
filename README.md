@@ -170,10 +170,6 @@ On 22 December 2026 at `ed03bed`, all **196 tests in 11 suites passed** on rerun
 
 Pending review and capture. See the [submission checklist](docs/SUBMISSION_CHECKLIST.md).
 
-## Demonstration video
-
-Pending recording and link verification.
-
 ## Code0 development experience
 
 [Activity log](docs/CODE0_EXPERIENCE.md) records five CodeZero investigations, the prompts, screenshots and verification by revision.
