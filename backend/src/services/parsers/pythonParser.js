@@ -12,7 +12,7 @@ class PythonParser extends BaseParser {
 
   async parse(filePath, source) {
     return new Promise((resolve) => {
-      const child = spawn('python', [WORKER_PATH], { stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn('python', ['-I','-X','utf8',WORKER_PATH], { stdio: ['pipe', 'pipe', 'pipe'] });
 
       let stdout = '';
       let stderr = '';
@@ -45,6 +45,7 @@ class PythonParser extends BaseParser {
         finish(this._err(filePath, `Failed to spawn Python worker: ${err.message}`));
       });
 
+      child.stdin.on('error', () => finish(this._err(filePath, 'Worker input failed')));
       child.stdin.write(JSON.stringify({ source, filePath }));
       child.stdin.end();
     });

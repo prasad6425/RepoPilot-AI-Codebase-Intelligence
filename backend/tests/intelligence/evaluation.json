@@ -1,0 +1,34 @@
+[
+  [
+    "Explain the complete architecture of this repository.",
+    "README.md"
+  ],
+  [
+    "How does the frontend communicate with the backend?",
+    "frontend/src/Dashboard.jsx"
+  ],
+  [
+    "Where is the crowd detection logic implemented?",
+    "backend/app.py"
+  ],
+  [
+    "How is crowd density calculated?",
+    "backend/app.py"
+  ],
+  [
+    "How is MongoDB used?",
+    "backend/app.py"
+  ],
+  [
+    "What happens when the user starts the camera?",
+    "frontend/src/Dashboard.jsx"
+  ],
+  [
+    "Which files may be affected if I modify a backend API route?",
+    "frontend/src/Dashboard.jsx"
+  ],
+  [
+    "Explain run_csrnet using source citations.",
+    "backend/app.py"
+  ]
+]

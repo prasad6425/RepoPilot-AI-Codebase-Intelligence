@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const Repository = require('../models/Repository');
 const { keywordSearch } = require('../services/retrieval/bm25Service');
 const { vectorSearch }  = require('../services/retrieval/vectorService');
-const { reciprocalRankFusion } = require('../services/retrieval/rrfService');
+const { retrieveChunks } = require('../services/chat/chatService');
 const { DEFAULT_TOP_K, RRF_K } = require('../services/retrieval/retrievalConfig');
 
 // ── Shared validation ─────────────────────────────────────────────────────────
@@ -15,16 +15,16 @@ function parseSearchBody(body) {
     err.status = 400;
     throw err;
   }
-  if (!repositoryId || !mongoose.Types.ObjectId.isValid(repositoryId)) {
+  if (typeof repositoryId !== "string" || !mongoose.Types.ObjectId.isValid(repositoryId)) {
     const err = new Error('repositoryId must be a valid MongoDB ObjectId');
     err.status = 400;
     throw err;
   }
 
   return {
-    query:        query.trim(),
+    query:        query.trim().slice(0,2000),
     repositoryId: repositoryId.trim(),
-    topK:         Number.isInteger(topK) && topK > 0 ? topK : DEFAULT_TOP_K,
+    topK:         Number.isInteger(topK) && topK > 0 ? Math.min(topK,50) : DEFAULT_TOP_K,
     k:            Number.isFinite(k)     && k > 0    ? k    : RRF_K,
   };
 }
@@ -78,7 +78,11 @@ const semanticSearchHandler = async (req, res, next) => {
     const { query, repositoryId, topK } = parseSearchBody(req.body);
     await assertRepoOwnership(repositoryId, req.user._id);
 
-    const results = await vectorSearch(query, repositoryId, { topK });
+    let results
+    try {results=await vectorSearch(query, repositoryId, { topK })}
+    catch(err){
+      return res.status(503).json({mode:'unavailable',message:err.safe?err.message:'Semantic retrieval failed.',results:[]})
+    }
 
     res.json({
       query,
@@ -101,41 +105,8 @@ const hybridSearchHandler = async (req, res, next) => {
     await assertRepoOwnership(repositoryId, req.user._id);
 
     // Run both retrievers concurrently; capture vector failure explicitly
-    const [keywordResults, vectorOutcome] = await Promise.all([
-      keywordSearch(query, repositoryId, { topK }),
-      vectorSearch(query, repositoryId, { topK }).then(
-        (r) => ({ ok: true, results: r }),
-        (err) => ({ ok: false, error: err.message })
-      ),
-    ]);
-
-    // Vector search failed — return degraded status, do NOT silently use keyword only
-    if (!vectorOutcome.ok) {
-      return res.status(206).json({
-        query,
-        mode:      'hybrid',
-        degraded:  true,
-        reason:    vectorOutcome.error,
-        topK,
-        count:     0,
-        results:   [],
-      });
-    }
-
-    const fused = reciprocalRankFusion(
-      [keywordResults, vectorOutcome.results],
-      { k, topK }
-    );
-
-    res.json({
-      query,
-      mode:     'hybrid',
-      degraded: false,
-      topK,
-      rrfK:     k,
-      count:    fused.length,
-      results:  fused,
-    });
+    const {chunks, degraded, retrieval} = await retrieveChunks(query,repositoryId,topK,k)
+    res.json({query,mode:retrieval.mode,degraded,reason:retrieval.reason,retrieval,topK,rrfK:k,count:chunks.length,results:chunks})
   } catch (err) {
     if (err.status) res.status(err.status);
     next(err);

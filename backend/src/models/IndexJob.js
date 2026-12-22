@@ -14,6 +14,8 @@ const indexJobSchema = new mongoose.Schema(
       default: 'queued',
     },
     // Running counters updated as the job progresses
+    action: String, issue: String, durationMs: Number,
+    added: Number, modified: Number, deleted: Number, reused: Number,
     filesTotal: {
       type: Number,
       default: 0,

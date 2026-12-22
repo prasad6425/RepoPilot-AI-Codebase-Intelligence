@@ -33,7 +33,44 @@ class JavaScriptParser extends BaseParser {
 
     const symbols = [];
     traverse(ast.program.body, symbols);
-    return this._ok(filePath, symbols);
+    const links = []
+    function walk(n) {
+      if (!n || typeof n !== 'object') return
+      const line = n.loc?.start.line
+      const add = data => links.push({line,...data})
+      if (n.source?.type === 'StringLiteral' && /^(Import|Export)/.test(n.type)) {
+        add({kind:'imports',module:n.source.value})
+        if (n.type === 'ImportDeclaration') for (const sp of n.specifiers) {
+          add({kind:'imports',module:n.source.value,local:sp.local.name,imported:sp.imported?.name || 'default'})
+        }
+      }
+      if (n.superClass?.type === 'Identifier') add({kind:'inherits',name:n.superClass.name})
+      if (['CallExpression','NewExpression'].includes(n.type)) {
+        const arg = n.arguments[0]
+        const value = arg?.type === 'StringLiteral' ? arg.value : null
+        const method = n.callee.property?.name
+        const obj = n.callee.object?.name
+        if (n.callee.name) add({kind:'calls', name:n.callee.name})
+        if (value && n.callee.name === 'require') add({kind:'imports',module:value})
+        if (value && n.callee.name === 'WebSocket') add({kind:'request',path:value,method:'WEBSOCKET'})
+        if (value && n.callee.name === 'fetch') {
+          const opt = n.arguments[1]?.properties?.find(p => p.key?.name === 'method')
+          if (!opt || typeof opt.value?.value === 'string') add({kind:'request',path:value,method:opt ? opt.value.value.toUpperCase() : 'GET'})
+        }
+        if (value && ['get','post','put','patch','delete'].includes(method)) {
+          if (['app','router'].includes(obj)) add({kind:'route',path:value,method:method.toUpperCase()})
+          if (obj === 'axios') add({kind:'request',path:value,method:method.toUpperCase()})
+        }
+      }
+      for (const [k,v] of Object.entries(n)) {
+        if (k === 'loc') continue
+        if (Array.isArray(v)) v.forEach(walk)
+        else if (v?.type) walk(v)
+      }
+    }
+    walk(ast.program)
+    return {...this._ok(filePath,symbols),links}
+
   }
 }
 

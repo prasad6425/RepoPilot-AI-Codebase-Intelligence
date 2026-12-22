@@ -18,6 +18,8 @@ const chatMessageSchema = new mongoose.Schema(
       required: [true, 'Message content is required'],
     },
     // Chunks the assistant used to generate this response (assistant turns only)
+    retrieval: mongoose.Schema.Types.Mixed,
+    degraded: Boolean,
     citations: [
       {
         chunkId: {

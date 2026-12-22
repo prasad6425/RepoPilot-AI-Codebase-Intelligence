@@ -20,13 +20,14 @@ const repoFileSchema = new mongoose.Schema(
     },
     content: {
       type: String,
-      required: true,
+      default: "",
     },
     size: {
       type: Number, // bytes
       required: true,
     },
     // Total chunks produced from this file
+    indexedHash: String,
     chunkCount: {
       type: Number,
       default: 0,

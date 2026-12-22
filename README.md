@@ -21,7 +21,7 @@ RepoPilot solves this by:
 
 | Feature | Description |
 |---|---|
-| GitHub import | Paste any public GitHub URL — files are fetched via the GitHub Contents API |
+| GitHub import | Paste any public GitHub URL — files are fetched via the GitHub zipball API |
 | ZIP upload | Drag-and-drop or browse a local `.zip` archive (up to 100 MB) |
 | Background indexing | Files are parsed, chunked, and embedded in a background job; the UI shows live status |
 | Monaco editor | Full syntax highlighting for JavaScript, Python, and plain text powered by VS Code's editor engine |
@@ -51,10 +51,10 @@ RepoPilot solves this by:
 | File handling | Multer (upload) + adm-zip (extraction) |
 | AI / LLM | Groq API (`llama-3.3-70b-versatile`) or OpenAI-compatible |
 | Embeddings | OpenAI Embeddings API (`text-embedding-3-small`) |
-| Keyword retrieval | MongoDB Atlas Search (BM25 via `$search`) |
-| Vector retrieval | MongoDB Atlas Vector Search (`$vectorSearch`) |
+| Keyword retrieval | Local BM25 |
+| Vector retrieval | Local cosine scoring |
 | Rank fusion | Reciprocal Rank Fusion (RRF) implemented in-process |
-| Code parsing | `@babel/parser` (JavaScript AST), regex-based (Python) |
+| Code parsing | `@babel/parser` (JavaScript AST), Python ast worker |
 | Testing | Jest 30 + Babel-Jest |
 
 ---
@@ -75,7 +75,7 @@ Browser
   └─ Express API (:5000)
        ├─ POST /api/auth/*          — register, login, logout, me
        ├─ GET|POST|DELETE /api/repositories/*
-       │    ├─ GitHub import  → githubImport.js (GitHub Contents API)
+       │    ├─ GitHub import  → githubImport.js (GitHub zipball API)
        │    ├─ ZIP upload     → archiveExtractor.js (adm-zip)
        │    └─ Background job → indexingJob.js
        │         ├─ chunkBuilder.js  — splits files into semantic chunks
@@ -83,8 +83,8 @@ Browser
        │         └─ CodeChunk saved to MongoDB with embedding vector
        ├─ GET|POST|DELETE /api/chat/*
        │    └─ chatService.js (RAG pipeline)
-       │         ├─ bm25Service.js   — Atlas $search
-       │         ├─ vectorService.js — Atlas $vectorSearch
+       │         ├─ bm25Service.js   — local BM25
+       │         ├─ vectorService.js — local cosine
        │         ├─ rrfService.js    — Reciprocal Rank Fusion
        │         └─ llmProvider.js   — Groq / OpenAI chat completion
        └─ POST /api/search/*         — standalone keyword / semantic / hybrid
@@ -220,74 +220,41 @@ repopilot/
 
 ---
 
-## MongoDB Setup
+## Windows and local MongoDB
 
-RepoPilot works with a **local MongoDB instance** (no Atlas required for basic use). Atlas is only required for the hybrid search and semantic search features.
+Use Node.js 24 (the locally tested version), npm, Python 3.10+ as `python` on PATH for ast parsing, and a running MongoDB Community service. Compass can inspect the same database. Vite proxies /api to Express on port 5000. The backend loads backend/.env. Preserve any existing credentials.
 
-### Option A — Local MongoDB (basic features only)
-
-1. Install MongoDB Community Edition: https://www.mongodb.com/try/download/community
-2. Start the service: `mongod` (or via the system service manager).
-3. Set `MONGODB_URI=mongodb://localhost:27017/repopilot` in `backend/.env`.
-
-With a local instance, keyword search falls back to a regex-based file-path search and semantic/vector search is unavailable. The AI chat still works in degraded mode (keyword-only retrieval).
-
-### Option B — MongoDB Atlas (full features)
-
-1. Create a free Atlas account at https://cloud.mongodb.com.
-2. Create a cluster (M10 or higher is required for Vector Search; M0 free tier supports Atlas Search only).
-3. Whitelist your IP and create a database user.
-4. Copy the connection string into `MONGODB_URI`.
-5. Create the two search indexes described below.
-
-#### Atlas Search Index — BM25 keyword retrieval
-
-- Collection: `codechunks`
-- Index name: `code_chunks_text`
-
-```json
-{
-  "mappings": {
-    "dynamic": false,
-    "fields": {
-      "repositoryId": { "type": "objectId" },
-      "content":      { "type": "string", "analyzer": "lucene.standard" },
-      "symbolName":   { "type": "string", "analyzer": "lucene.standard" },
-      "filePath":     { "type": "string", "analyzer": "lucene.keyword" },
-      "chunkType":    { "type": "string", "analyzer": "lucene.keyword" }
-    }
-  }
-}
+```powershell
+Set-Location backend
+npm ci
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+# Configure .env locally before starting
+npm run dev
 ```
 
-#### Atlas Vector Search Index — semantic retrieval
+In a second terminal from the repository root:
 
-- Collection: `codechunks`
-- Index name: `code_chunks_vector`
-
-```json
-{
-  "fields": [
-    {
-      "type": "vector",
-      "path": "embedding",
-      "numDimensions": 1536,
-      "similarity": "cosine"
-    },
-    {
-      "type": "filter",
-      "path": "repositoryId"
-    }
-  ]
-}
+```powershell
+Set-Location frontend
+npm ci
+npm run dev
 ```
 
-> Set `numDimensions` to match your `EMBEDDING_MODEL`:
-> `text-embedding-3-small` → 1536, `text-embedding-3-large` → 3072.
+Set MONGODB_URI=mongodb://127.0.0.1:27017/repopilot, a long random JWT_SECRET and CLIENT_URL matching the Vite origin. Leave VITE_API_URL unset for same-origin cookies through the proxy. Choose LLM_PROVIDER and a model enabled for that provider. Set GROQ_API_KEY for Groq or OPENAI_API_KEY for OpenAI chat.
 
-Full Atlas Search setup instructions are in [`backend/ATLAS_SEARCH_SETUP.md`](backend/ATLAS_SEARCH_SETUP.md).
+### Local retrieval
 
----
+Node computes BM25 and cosine similarity on ordinary MongoDB records, then sums 1 / (RRF_K + one-based rank) across lists. No Atlas indexes or CLI are needed. Semantic queries and document vectors use the same configured OpenAI model. An LLM key for Groq alone enables keyword-grounded chat. To enable vectors set OPENAI_API_KEY and EMBEDDING_MODEL in backend/.env, restart Express and use Indexing Health > Repair embeddings. Changing models requires repairing incompatible vectors. Repair sends source excerpts to the provider and can incur usage charges.
+
+Defaults are SEARCH_PROVIDER=local (only local scoring is implemented), BM25_K1=1.5, BM25_B=0.75, RRF_K=60, KEYWORD_TOP_K=20, VECTOR_TOP_K=20, HYBRID_TOP_K=8 and CONTEXT_TOKEN_BUDGET=3000 estimated source tokens. LOCAL_SEARCH_MAX_CHUNKS=20000 limits scans. VECTOR_BATCH_SIZE sets cursor batches. Scores and timing appear under Retrieval details. Context estimates use four characters per token and exclude the instructions, history and reply.
+
+### Repository workspace
+
+- Overview uses a versioned graph, manifest facts, source references and a bounded, on-demand AI summary. Documentation generates Markdown drafts for export. Both can send retrieved excerpts to your configured LLM.
+- Explorer opens files and highlighted citation ranges. AI Assistant keeps session history. Visualization offers repository structure, file dependencies, system architecture, symbols and functions, and change impact.
+- Click a node to inspect links or open source. Expand folders and files in Structure. Search narrows the graph before its 250-node display cap. Inferred links use dashed lines. Static name matches do not prove runtime behavior.
+- Impact walks reverse imports, calls, inheritance and matched HTTP or WebSocket routes. Red indicates the target, orange first-hop dependents and yellow more distant dependents. Depth is 1?12. Review evidence before changing code.
+- Indexing Health checks stored vector dimensions and model compatibility. Re-index uses stored files. Sync downloads the current public GitHub default branch, saves prior changed and removed files in syncbackups, then updates the local index. Retry interrupted sync on the same host. The application never writes to the source repository.
 
 ## Environment Variables
 
@@ -305,7 +272,7 @@ Copy `backend/.env.example` to `backend/.env` and fill in the values.
 | `NODE_ENV` | No | `development` or `production` |
 | `GITHUB_TOKEN` | No | GitHub personal access token — raises rate limit from 60 to 5000 req/hr |
 | `LLM_PROVIDER` | No | `groq` (default) or `openai` |
-| `LLM_MODEL` | No | Model name (default `llama-3.3-70b-versatile`) |
+| `LLM_MODEL` | No | Model name (choose a supported model) |
 | `LLM_MAX_TOKENS` | No | Max tokens in assistant reply (default `1024`) |
 | `GROQ_API_KEY` | Yes* | Required when `LLM_PROVIDER=groq`. Free at https://console.groq.com |
 | `OPENAI_API_KEY` | Yes* | Required for embeddings and when `LLM_PROVIDER=openai` |
@@ -317,92 +284,13 @@ Copy `backend/.env.example` to `backend/.env` and fill in the values.
 
 | Variable | Value |
 |---|---|
-| `VITE_API_URL` | `http://localhost:5000/api` |
-
----
-
-## Installation
-
-### Prerequisites
-
-- Node.js 18 or higher
-- npm 9 or higher
-- MongoDB (local) or a MongoDB Atlas connection string
-
-### 1. Clone the repository
-
-```bash
-git clone <repository-url>
-cd repopilot
-```
-
-### 2. Install backend dependencies
-
-```bash
-cd backend
-npm install
-```
-
-### 3. Configure backend environment
-
-```bash
-cp .env.example .env
-```
-
-Open `backend/.env` and set at minimum:
-
-```
-MONGODB_URI=mongodb://localhost:27017/repopilot
-JWT_SECRET=<generate a random 64-char string>
-CLIENT_URL=http://localhost:5173
-GROQ_API_KEY=<your Groq API key>
-```
-
-### 4. Install frontend dependencies
-
-```bash
-cd ../frontend
-npm install
-```
-
-The `frontend/.env` file is already configured for local development (`VITE_API_URL=http://localhost:5000/api`).
-
----
-
-## Running Locally
-
-Open two terminal windows.
-
-### Terminal 1 — Backend
-
-```bash
-cd backend
-npm run dev
-```
-
-The server starts on `http://localhost:5000`. You should see:
-
-```
-MongoDB connected: localhost
-Server running in development mode on port 5000
-```
-
-### Terminal 2 — Frontend
-
-```bash
-cd frontend
-npm run dev
-```
-
-The Vite dev server starts on `http://localhost:5173`. All `/api` requests are proxied to `:5000`.
-
-Open `http://localhost:5173` in your browser.
+| `VITE_API_URL` | `/api (default)` |
 
 ---
 
 ## API Documentation
 
-All endpoints are prefixed with `/api`. Protected endpoints require a valid JWT stored in the `token` HttpOnly cookie (set automatically on login/register).
+All endpoints are prefixed with `/api`. Protected endpoints require a valid JWT stored in the `repopilot_token` HttpOnly cookie (set automatically on login/register).
 
 ### Authentication
 
@@ -479,31 +367,12 @@ npm test
 
 ---
 
-## Screenshots
+## Intelligence routes
 
-> Screenshots will be added after the application is running locally. To capture them:
->
-> 1. Start both servers following the [Running Locally](#running-locally) instructions.
-> 2. Register an account and import a public GitHub repository (e.g. `https://github.com/expressjs/express`).
-> 3. Wait for indexing to complete (the status badge changes to **Indexed**).
-> 4. Open the repository explorer, select a file, and open the AI Chat panel.
-> 5. Navigate to the dependency graph via the **Dependencies** button.
+Under /api/repositories/:id/intelligence, authenticated owners can GET /health, /graph and /impact?target=...&depth=4. POST /index accepts action repair, reindex or sync. POST /documentation accepts kind overview, architecture, module, api, onboarding, symbol or readme and a graph target ID for scoped drafts.
 
----
+## Validation and limits
 
-## Known Limitations
+Run `npm test -- --runInBand` in backend (loopback access required) and `npm run build` in frontend. See [implementation report](docs/IMPLEMENTATION_REPORT.md) for observed results. Static analysis supports a subset of JS and Python patterns. Dynamic imports, framework route prefixes, runtime polymorphism and arbitrary aliases may be missed. Imported data is untrusted. Secret filtering is heuristic. Review inputs before enabling external providers.
 
-- **Public GitHub repositories only.** Private repositories require a GitHub token with `repo` scope and additional OAuth flow not yet implemented.
-- **Vector search requires MongoDB Atlas M10+.** Local MongoDB and the free M0 tier do not support `$vectorSearch`. The application falls back to keyword-only retrieval and flags responses as degraded.
-- **Embeddings require an OpenAI API key.** Without `OPENAI_API_KEY`, the indexing job skips embedding generation and vector search is unavailable.
-- **Large repositories are slow to index.** Repositories with thousands of files may take several minutes to index due to per-chunk embedding API calls and rate limits.
-- **JavaScript and Python only.** The AST-based chunker supports `.js`, `.jsx`, `.ts`, `.tsx`, and `.py`. Other file types are stored as plain-text chunks.
-- **No real-time index status push.** The dashboard does not poll for index completion automatically; a manual page refresh is needed to see the updated status badge.
-- **Single-user ZIP uploads.** ZIP archives are extracted into memory (Multer `memoryStorage`); very large archives may exhaust server RAM.
-- **No file editing.** The Monaco editor is read-only; RepoPilot is an exploration tool, not an IDE.
-
----
-
-## Code0 Usage Report
-
-> This section will be completed with actual Code0 session data. No activities have been invented.
+Local scans scale linearly with the scanned corpus and vector dimension. Keyword search holds scanned text in memory. The scan cap can omit relevant files. Parsing a graph reads whole files and caches one MongoDB document, subject to the BSON size limit. Large repository performance is unverified. Future improvements include paged graph storage, stronger binding resolution, a durable job queue and evaluation with live semantic vectors.

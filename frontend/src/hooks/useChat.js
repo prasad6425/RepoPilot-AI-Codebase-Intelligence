@@ -28,17 +28,24 @@ export default function useChat(repositoryId) {
     return () => { abortRef.current = true }
   }, [repositoryId])
 
+  const created = useRef(null)
   // Load messages when active session changes
   useEffect(() => {
     if (!activeSessionId) { setMessages([]); return }
+    if(created.current===activeSessionId){created.current=null;return}
+    let current=true
     getChatMessages(activeSessionId)
-      .then(setMessages)
-      .catch((err) => setError(err.message))
+      .then(data => {if(current)setMessages(data)})
+      .catch(err => {if(current)setError(err.message)})
+    return ()=>{current=false}
   }, [activeSessionId])
 
   const newSession = useCallback(async () => {
     setError(null)
-    const session = await createChatSession(repositoryId)
+    let session
+    try {session = await createChatSession(repositoryId)}
+    catch(err){setError(err.message);return null}
+    created.current=session._id
     setSessions((prev) => [session, ...prev])
     setActiveSessionId(session._id)
     setMessages([])
@@ -51,7 +58,7 @@ export default function useChat(repositoryId) {
   }, [])
 
   const removeSession = useCallback(async (id) => {
-    await deleteChatSession(id)
+    try {await deleteChatSession(id)} catch(err){setError(err.message);return}
     setSessions((prev) => prev.filter((s) => s._id !== id))
     if (activeSessionId === id) {
       setActiveSessionId(null)
@@ -60,7 +67,7 @@ export default function useChat(repositoryId) {
   }, [activeSessionId])
 
   const ask = useCallback(async (question) => {
-    if (!activeSessionId || sending) return
+    if (sending) return
     setError(null)
     setSending(true)
 
@@ -69,7 +76,10 @@ export default function useChat(repositoryId) {
     setMessages((prev) => [...prev, optimistic])
 
     try {
-      const { message, degraded } = await sendMessage(activeSessionId, question)
+      const sessionId = activeSessionId || (await newSession())?._id
+      if(!sessionId){setMessages([]);return}
+      if(!activeSessionId)setMessages([optimistic])
+      const { message, degraded } = await sendMessage(sessionId, question)
       // Replace optimistic + append assistant reply
       setMessages((prev) => [
         ...prev.filter((m) => m._id !== optimistic._id),
@@ -79,7 +89,7 @@ export default function useChat(repositoryId) {
       // Update session title in list
       setSessions((prev) =>
         prev.map((s) =>
-          s._id === activeSessionId && s.title === 'New chat'
+          s._id === sessionId && s.title === 'New chat'
             ? { ...s, title: question.slice(0, 80) }
             : s
         )
@@ -90,7 +100,7 @@ export default function useChat(repositoryId) {
     } finally {
       setSending(false)
     }
-  }, [activeSessionId, sending])
+  }, [activeSessionId, sending, newSession])
 
   return {
     sessions, activeSessionId, messages,

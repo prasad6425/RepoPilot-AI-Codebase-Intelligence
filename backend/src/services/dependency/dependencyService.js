@@ -219,4 +219,4 @@ async function buildDependencyGraph(repositoryId) {
   return { nodes, edges, statistics };
 }
 
-module.exports = { buildDependencyGraph };
+module.exports = { buildDependencyGraph, resolveJsImport, resolvePyImport };

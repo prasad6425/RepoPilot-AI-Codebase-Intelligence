@@ -11,6 +11,7 @@ const router = express.Router();
 
 // All routes require authentication
 router.use(protect);
+router.use('/:id/intelligence',require('./intelligenceRoutes').router);
 
 router.get('/',                       listRepos);
 router.post('/github',                importGithubRepo);

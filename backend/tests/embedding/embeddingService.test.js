@@ -17,21 +17,7 @@ const chunkStore = [];
 jest.mock('../../src/models/CodeChunk', () => {
   const store = chunkStore;
   return {
-    find: jest.fn((filter) => ({
-      select: jest.fn(() => {
-        // Return chunks that match the $or condition (embedding empty OR wrong model)
-        return store.filter((c) => {
-          if (filter.$or) {
-            return filter.$or.some((cond) => {
-              if (cond.embedding?.$size === 0) return c.embedding.length === 0;
-              if (cond.embeddingModel?.$ne)    return c.embeddingModel !== cond.embeddingModel.$ne;
-              return false;
-            });
-          }
-          return true;
-        });
-      }),
-    })),
+    find: () => ({ select: () => ({ lean: () => ({ cursor: () => store }) }) }),
     bulkWrite: jest.fn(async (ops) => {
       for (const op of ops) {
         const { filter, update } = op.updateOne;
@@ -207,7 +193,7 @@ describe('embedRepository – error handling', () => {
     chunkStore.push(makeChunk('c1', 'def foo(): pass'));
     embedBatch.mockRejectedValue(new Error('API timeout'));
 
-    await expect(embedRepository('repo1')).rejects.toThrow('API timeout');
+    await expect(embedRepository('repo1')).rejects.toThrow('Embedding batch failed');
   });
 
   test('throws with descriptive message including batch range', async () => {
@@ -232,3 +218,13 @@ describe('embedRepository – onProgress', () => {
     expect(progress).toHaveBeenCalledWith(2, 2);
   });
 });
+
+test('repairs wrong dimensions and zero vectors, leaving compatible vectors untouched',async()=>{
+  const model='text-embedding-3-small'
+  chunkStore.push(makeChunk('a','wrong',[1],model),makeChunk('b','zero',Array(1536).fill(0),model),makeChunk('c','valid',Array(1536).fill(.5),model))
+  embedBatch.mockResolvedValue(makeFakeVectors(2,1536))
+  const result=await embedRepository('repo')
+  expect(result.embedded).toBe(2)
+  expect(chunkStore[2].embedding[0]).toBe(.5)
+  expect(chunkStore[0].embedding.length).toBe(1536)
+})

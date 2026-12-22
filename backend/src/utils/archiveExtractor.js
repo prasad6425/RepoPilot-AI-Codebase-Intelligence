@@ -48,6 +48,7 @@ const EXCLUDED_FILENAMES = new Set([
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function shouldExcludePath(normalizedPath) {
+  if (require('./sourceSafety').sensitivePath(normalizedPath) || /^[a-z]:/i.test(normalizedPath)) return true;
   const parts = normalizedPath.split('/');
 
   for (const part of parts.slice(0, -1)) {
@@ -159,7 +160,7 @@ function hasTraversal(rawName) {
  *  - Binary detection: first 8 KB of each entry is scanned for null bytes.
  *  - Per-file and total-file count limits are enforced.
  */
-function extractFiles(archiveBuffer, { stripTopLevel = false } = {}) {
+function extractFiles(archiveBuffer, { stripTopLevel = false, strict = false } = {}) {
   // ── Parse raw entry names for traversal detection ─────────────────────────
   const rawEntryNames = parseRawEntryNames(archiveBuffer);
 
@@ -240,7 +241,10 @@ function extractFiles(archiveBuffer, { stripTopLevel = false } = {}) {
     if (entry.header.size > MAX_FILE_BYTES) continue;
 
     // ── File count guard ──────────────────────────────────────────────────
-    if (files.length >= MAX_FILES) break;
+    if (files.length >= MAX_FILES) {
+      if (strict) throw Error('Archive exceeds file count limit')
+      break
+    }
 
     // ── Read and validate content ─────────────────────────────────────────
     let content;
@@ -260,7 +264,7 @@ function extractFiles(archiveBuffer, { stripTopLevel = false } = {}) {
 
       content = raw.toString('utf8');
     } catch (err) {
-      if (err.message.includes('expansion limit')) throw err;
+      if (strict || err.message.includes('expansion limit')) throw err;
       continue;
     }
 

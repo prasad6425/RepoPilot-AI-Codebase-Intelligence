@@ -42,7 +42,7 @@ function githubApiClient() {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
   return axios.create({
-    baseURL: 'https://api.github.com',
+    baseURL: 'https://api.github.com', maxRedirects: 0,
     headers,
     timeout: DOWNLOAD_TIMEOUT,
   });
@@ -90,7 +90,7 @@ async function downloadArchive(owner, repo, branch) {
     beforeRedirect(options) {
       const allowed = ['github.com', 'codeload.github.com'];
       const host = new URL(options.href).hostname;
-      if (!allowed.includes(host)) {
+      if (options.protocol !== 'https:' || !allowed.includes(host)) {
         throw new Error(`Redirect to disallowed host: ${host}`);
       }
     },
@@ -108,7 +108,7 @@ async function downloadArchive(owner, repo, branch) {
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
-async function importFromGithub(rawUrl) {
+async function importFromGithub(rawUrl, strict = false) {
   const { owner, repo } = parseGithubUrl(rawUrl);
 
   const metadata = await fetchRepoMetadata(owner, repo);
@@ -119,7 +119,7 @@ async function importFromGithub(rawUrl) {
   const archiveBuffer = await downloadArchive(owner, repo, metadata.defaultBranch);
 
   // GitHub archives always have a top-level "<owner>-<repo>-<sha>/" prefix
-  const files = extractFiles(archiveBuffer, { stripTopLevel: true });
+  const files = extractFiles(archiveBuffer, { stripTopLevel: true, strict });
 
   if (files.length === 0) {
     throw new Error('No supported source files found in this repository');

@@ -25,7 +25,7 @@ const DEFAULT_MODEL = 'text-embedding-3-small';
 function resolveModelConfig() {
   const name = (process.env.EMBEDDING_MODEL || DEFAULT_MODEL).trim();
   const cfg = MODELS[name];
-  if (!cfg) {
+  if (!Object.hasOwn(MODELS,name)) {
     throw new Error(
       `Unknown embedding model "${name}". Valid options: ${Object.keys(MODELS).join(', ')}`
     );

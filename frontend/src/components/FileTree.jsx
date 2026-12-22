@@ -24,7 +24,7 @@ function TreeNode({ name, node, depth, onSelect, activePath }) {
     return (
       <button
         onClick={() => onSelect(node.filePath)}
-        className={`w-full flex items-center gap-1.5 px-2 py-1 rounded-md text-left text-xs transition-colors ${
+        className={`w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-left text-xs transition-colors ${
           isActive
             ? 'bg-accent-blue/20 text-accent-cyan'
             : 'text-slate-400 hover:text-slate-200 hover:bg-navy-700/50'
@@ -43,8 +43,9 @@ function TreeNode({ name, node, depth, onSelect, activePath }) {
   return (
     <div>
       <button
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="w-full flex items-center gap-1.5 px-2 py-1 rounded-md text-left text-xs text-slate-400 hover:text-slate-200 hover:bg-navy-700/50 transition-colors"
+        className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded-md text-left text-xs text-slate-400 hover:text-slate-200 hover:bg-navy-700/50 transition-colors"
         style={{ paddingLeft: `${depth * 12 + 8}px` }}
       >
         {open
@@ -52,7 +53,7 @@ function TreeNode({ name, node, depth, onSelect, activePath }) {
           : <ChevronRight className="w-3 h-3 shrink-0" />}
         {open
           ? <FolderOpen className="w-3.5 h-3.5 shrink-0 text-accent-cyan/70" />
-          : <Folder     className="w-3.5 h-3.5 shrink-0 text-slate-500" />}
+          : <Folder     className="w-3.5 h-3.5 shrink-0 text-slate-400" />}
         <span className="truncate font-medium">{name}</span>
       </button>
       {open && (
@@ -81,7 +82,7 @@ function TreeNode({ name, node, depth, onSelect, activePath }) {
 
 export default function FileTree({ tree, onSelect, activePath }) {
   if (!tree || Object.keys(tree).length === 0) {
-    return <p className="text-xs text-slate-500 px-3 py-4">No files found</p>
+    return <p className="text-xs text-slate-400 px-3 py-4">No files found</p>
   }
 
   return (

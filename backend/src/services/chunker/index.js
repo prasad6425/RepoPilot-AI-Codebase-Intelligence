@@ -16,8 +16,8 @@ const { persistChunks } = require('./chunkPersistence');
 async function chunkAndPersistFile({ repositoryId, fileId, filePath, source, chunkingConfig }) {
   const parseResult = await parseFile(filePath, source);
   const rawChunks = buildChunks(filePath, source, parseResult, chunkingConfig);
-  const chunkCount = await persistChunks(repositoryId, fileId, rawChunks);
-  return { chunkCount, parseError: parseResult.error };
+  const {chunkCount,reused} = await persistChunks(repositoryId, fileId, rawChunks);
+  return { chunkCount,reused, parseError: parseResult.error };
 }
 
 module.exports = { chunkAndPersistFile };
